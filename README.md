@@ -463,6 +463,43 @@ uv run python -m gso101.service release
 uv run python -m gso101.service stop
 ```
 
+## Scored trials
+
+For numbers you publish, do not count runs by hand. `tools/trials.py` draws random starting layouts from a recorded seed,
+names the exact commit, and writes down every trial, failures included.
+
+```bash
+uv run python tools/trials.py plan --task cube_plate --n 10    # also slot_swap, ring_stack
+```
+
+```bash
+git add results && git commit -m "trial plan: cube_plate"
+```
+
+```bash
+uv run python tools/trials.py sim results/<folder>             # the same layouts in simulation
+```
+
+Then, with the arm service running with `--motion`, repeat for each trial:
+
+```bash
+uv run python tools/trials.py next results/<folder>            # a picture of where to put the things
+```
+
+```bash
+uv run python tools/trials.py go results/<folder>              # checks they are there, then the arm moves
+```
+
+```bash
+uv run python tools/trials.py judge results/<folder> yes       # or no, with --note "what happened"
+```
+
+`report` then writes `results/<folder>/report.md`. It enforces the rules: fixed-rule decisions only (no Gemini, no neural
+network, the learned tipped-ring classifier off); nothing runs unless the code is exactly the version in the plan; each
+trial starts without memory of earlier ones; trials run in order and none can be repeated or skipped. The person at the
+arm judges success by the criterion written into the plan. Videos stay out of git; the records hold their fingerprints.
+How the code got here: [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
+
 ## What carries over from the authors' rig
 
 | Setting | Where | On your rig |
@@ -533,13 +570,23 @@ uv run python -m gso101.service stop
 | `gso101/swap*.py`, `slot*.py`, `drag.py` | task 2 |
 | `gso101/rings.py`, `stack*.py`, `unstack.py`, `upright.py`, `cycles.py`, `seek.py`, `aim.py`, `checks.py` | task 3 |
 | `gso101/things.py`, `anything*.py` | any sentence |
+| `gso101/record.py` | what every run was made with: commit, settings, calibration |
 | `gso101/real.py`, `service.py`, `film.py`, `hardware/` | the real arm: checks, background service, recording, servo and camera drivers |
 | `tools/` | calibration and checking tools |
 | `sim/` | the simulator |
 | `tests/` | offline tests, with a few photos from the authors' desk |
 | `runs/` | photos, videos and logs of every run (created, not committed) |
+| `results/` | scored trials: plans, records, reports (committed) |
 
 ## Acknowledgements and license
 
 Code: Apache License 2.0, Copyright 2026 XuyangZz (see [LICENSE](LICENSE)). The arm model in `sim/assets/` comes from
 TheRobotStudio and Ekumen, also Apache-2.0: see [NOTICE](NOTICE).
+
+The method is heuristic learning in Jiayi Weng's sense ([Learning Beyond Gradients](https://trinkle23897.github.io/learning-beyond-gradients/),
+[Beating Neural Nets with Code](https://trinkle23897.github.io/beating-neural-nets/)): a coding agent changes code from
+feedback instead of training weights. Agents had already improved robot programs on real hardware this way, for example
+[ENPIRE](https://arxiv.org/abs/2606.19980). What this repository adds: three manipulation tasks written that way on a
+low-cost SO-101 arm with nothing clamped down, the record of its iterations, and a harness that scores a frozen version on
+random layouts. The code was written by Claude Code (Claude Opus 5.6 and Sonnet 5.6), with part of task 3 by Google
+Antigravity. Gemini Robotics-ER is an optional decider at run time and takes no part in scored trials.

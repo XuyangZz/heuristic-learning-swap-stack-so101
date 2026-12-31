@@ -394,6 +394,38 @@ uv run python -m gso101.service release
 uv run python -m gso101.service stop
 ```
 
+## 记分试验
+
+要对外发布的成功率，不要靠手数。`tools/trials.py` 用记录下来的种子随机出题，写明是哪一个提交，每一次都记下来，失败的也在内。
+
+```bash
+uv run python tools/trials.py plan --task cube_plate --n 10    # 也可以是 slot_swap、ring_stack
+```
+
+```bash
+git add results && git commit -m "trial plan: cube_plate"
+```
+
+```bash
+uv run python tools/trials.py sim results/<文件夹>             # 同一批题目在仿真里跑
+```
+
+然后带 `--motion` 启动机械臂服务，每一题依次：
+
+```bash
+uv run python tools/trials.py next results/<文件夹>            # 生成一张图，标出东西该放哪
+```
+
+```bash
+uv run python tools/trials.py go results/<文件夹>              # 先核对摆放，再让机械臂动
+```
+
+```bash
+uv run python tools/trials.py judge results/<文件夹> yes       # 或 no，可加 --note "发生了什么"
+```
+
+最后 `report` 写出 `results/<文件夹>/report.md`。脚本强制这些规则：只用固定规则做决定（不用 Gemini，不用任何神经网络，学出来的翻倒环分类器关闭）；代码和计划里写的提交不一致就不运行；每一题都不带前面试验的记忆；按顺序做，不能重做或跳过。是否成功由现场的人按计划里写好的标准判定。录像不进 git，记录里留有指纹。代码是怎么改到现在的见 [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md)。
+
 ## 哪些能照搬，哪些要重做
 
 | 项目 | 位置 | 在你这里 |
@@ -460,12 +492,16 @@ uv run python -m gso101.service stop
 | `gso101/swap*.py`、`slot*.py`、`drag.py` | 任务二 |
 | `gso101/rings.py`、`stack*.py`、`unstack.py`、`upright.py`、`cycles.py`、`seek.py`、`aim.py`、`checks.py` | 任务三 |
 | `gso101/things.py`、`anything*.py` | 任意一句话 |
+| `gso101/record.py` | 每次运行用了什么：提交号、配置、标定 |
 | `gso101/real.py`、`service.py`、`film.py`、`hardware/` | 真机：检查、常驻服务、录像、舵机和相机驱动 |
 | `tools/` | 标定和检查工具 |
 | `sim/` | 仿真 |
 | `tests/` | 离线测试，带几张作者桌面的照片 |
 | `runs/` | 每次运行的照片、视频和日志（自动生成，不提交） |
+| `results/` | 记分试验：题目、记录、报告（要提交） |
 
 ## 致谢与许可
 
 代码：Apache License 2.0，版权所有 2026 XuyangZz（见 [LICENSE](LICENSE)）。`sim/assets/` 里的机械臂模型来自 TheRobotStudio 和 Ekumen，同样是 Apache-2.0，见 [NOTICE](NOTICE)。
+
+做法是翁家翌提出的启发式学习（[Learning Beyond Gradients](https://trinkle23897.github.io/learning-beyond-gradients/)、[Beating Neural Nets with Code](https://trinkle23897.github.io/beating-neural-nets/)）：由编码代理根据反馈改代码，不训练权重。让代理用这种方式在真机上改进机器人程序，在我们之前就有人做过，例如 [ENPIRE](https://arxiv.org/abs/2606.19980)。本仓库的贡献是：用这种方式在一台便宜、什么都不固定的 SO-101 上写出三个操作任务，附迭代记录，以及一套对冻结版本做随机出题记分的脚本。代码由 Claude Code（Claude Opus 5.6、Sonnet 5.6）编写，任务三有一部分由 Google Antigravity 完成。运行时可选用 Gemini Robotics-ER 做决定，记分试验不使用它。

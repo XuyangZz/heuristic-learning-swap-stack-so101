@@ -7,8 +7,9 @@
   python tools/trials.py judge results/<folder> yes|no    what the person at the arm saw; then `next` again
   python tools/trials.py report results/<folder>          the table to publish
 
-Decisions are made by fixed rules: no neural network takes part. Trials run in the order of the plan; a started trial
-cannot be repeated or skipped, and one that breaks off is a failure. On the real arm a trial counts as a success only if
+Decisions are made by fixed rules: no neural network takes part (the learned classifier for a tipped ring is switched off).
+Every trial starts from the committed code alone: what the arm remembers of earlier tries is neither loaded nor saved.
+Trials run in the order of the plan; a started trial cannot be repeated or skipped, and one that breaks off is a failure. On the real arm a trial counts as a success only if
 the person says the criterion was met; in simulation the simulator's own state decides. Commit the plan before the first
 real trial: nothing runs if the code differs from the version the plan names.
 """
@@ -39,7 +40,7 @@ from gso101.safety import SafetyError  # noqa: E402
 from gso101.service import RemoteArm  # noqa: E402
 from gso101.skills import Robot, SkillError  # noqa: E402
 from gso101.slots import Slots, look_at_box, other  # noqa: E402
-from gso101.stack import Stacker, remember  # noqa: E402
+from gso101.stack import Stacker  # noqa: E402
 from gso101.stack_task import LocalStackBrain, StackRunner  # noqa: E402
 from gso101.swap import Swapper  # noqa: E402
 from gso101.swap_task import LocalSwapBrain, SwapRunner  # noqa: E402
@@ -144,17 +145,15 @@ def planning_robot(sim: bool) -> tuple[Robot, Path | None]:
     return Robot(None, rig, limits, Table.load(path)), path
 
 
-def real_robot(name: str) -> tuple[Robot, Path, bool]:
-    """Through the running arm service."""
+def real_robot() -> tuple[Robot, Path, bool]:
+    """Through the running arm service. Unlike run.py it does not call stack.remember: each trial starts afresh."""
     arm = RemoteArm()
     real = arm.info()["real"]
     rig = load_rig() if real else sim_rig()
+    rig["cameras"]["wrist"]["turned_classifier"] = False        # learned from pictures, so it takes no part
     path = table_path(rig, real)
     calibration = load_calibration(setting(rig, "follower.calibration")) if real else NOMINAL_CALIBRATION
-    robot = Robot(arm, rig, joint_limits(calibration, rig["arm"]["plan_margin_deg"]), Table.load(path))
-    if real and name == "ring_stack":
-        remember(robot, path.with_name("wrist_learned.json"))
-    return robot, path, real
+    return Robot(arm, rig, joint_limits(calibration, rig["arm"]["plan_margin_deg"]), Table.load(path)), path, real
 
 
 def put(world, robot: Robot, name: str, lay: dict):
@@ -368,7 +367,7 @@ def show_next(a):
     folder, plan, i, _ = next_trial(a)
     check_frozen(plan)
     name, task = plan["task"], load_yaml(f"config/tasks/{plan['task']}.yaml")
-    robot, _, _ = real_robot(name)
+    robot, _, _ = real_robot()
     path = folder / f"{i:02d}_place.jpg"
     cv2.imwrite(str(path), picture(robot, name, task, plan["layouts"][i - 1], robot.arm.frame("top")[0]), [cv2.IMWRITE_JPEG_QUALITY, 90])
     print(f"trial {i} of {plan['n']}: put the things where {path.relative_to(ROOT)} shows, take your hands away, then run\n"
@@ -381,7 +380,7 @@ def go(a):
     if not record.committed(folder / "plan.json"):
         raise SystemExit("commit the plan before the first trial, so that it is fixed in advance")
     name, task = plan["task"], load_yaml(f"config/tasks/{plan['task']}.yaml")
-    robot, table, real = real_robot(name)
+    robot, table, real = real_robot()
     if not real:
         print("note: the service is simulated; this does not count as a real-arm result")
     if real and name == "slot_swap" and not task["wrist_checked"]:
@@ -395,7 +394,8 @@ def go(a):
         raise SystemExit("not started, the layout differs from the plan:\n  " + "\n  ".join(wrong))
     place = folder / f"{i:02d}"
     line = {"trial": i, "started": datetime.now().isoformat(timespec="seconds"), "judged_by": "person", "placed": seen,
-            "program": "broke off", "success": None, "error": None, "note": "", "real_arm": bool(real)}
+            "program": "broke off", "success": None, "error": None, "note": "", "real_arm": bool(real),
+            "calibration": record.calibration(table)["sha256"][:12]}
     done.append(line)
     write_rows(folder, "real", done)                        # from here on the trial counts, whatever happens
     record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, table=table, sim=not real, trial=i, plan=folder.name)
@@ -443,6 +443,8 @@ def report_text(folder: Path, plan: dict) -> str:
            f"- Real arm: **{score(real)}**{'' if len(real) == plan['n'] or not real else f', {plan['n'] - len(real)} trials still to run'}"
            + ("" if all(d.get("real_arm", True) for d in real) else " (NOT the real arm: a simulated service was used)"),
            f"- Simulation, same layouts: {score(sim)}",
+           *([f"- Calibration files used on the arm: {', '.join(sorted(used))}" + (" (it changed during the batch)" if len(used) > 1 else "")]
+             if (used := {d["calibration"] for d in real if d.get("calibration")}) else []),
            *([f"- Real batches of this code before this one: {len(earlier)}" + (" (so this is the first try of this version on the arm)" if not earlier else "")] if real else []),
            "", "| # | simulation | real arm | program said | s | note |", "|---|---|---|---|---|---|"]
     mark = lambda d: "–" if d is None else "yes" if d["success"] else "**no**"

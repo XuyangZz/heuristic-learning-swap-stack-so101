@@ -11,7 +11,7 @@ them one step at a time, in their language (`README.zh-CN.md` is the Chinese REA
   not a yes.
 - Before asking, say what will move, for about how long, what must be off the desk, and how to stop it (the power switch).
 - **Move or release the arm:** `gso101.service run --real --motion`, `gso101.service rest`, `gso101.service release`,
-  `tools/calibrate.py arm`, `tools/calibrate_wrist.py`, `tools/check_wrist.py`, `run.py` on the real arm (it can move
+  `tools/calibrate.py arm`, `tools/calibrate_wrist.py`, `tools/check_wrist.py`, `tools/trials.py go`, `run.py` on the real arm (it can move
   before its first question), and LeRobot's `lerobot-setup-motors` and `lerobot-calibrate`.
 - **Never move it:** `tools/preflight.py` (also with `--servos`), `tools/guide.py`, `tools/find_base.py`,
   `tools/calibrate.py check`, `gso101.service run --real` without `--motion`, `gso101.service status`,
@@ -60,6 +60,7 @@ One step at a time, and one physical action at a time. Check "done when" before 
 | 7 Wrist camera (moves; not for task 1) | lays the sheet straight ahead, says yes | `uv run python tools/calibrate_wrist.py` | `saved to config/wrist_camera.json`; in `fingers.jpg` the orange shapes lie on the fingers |
 | 8 Run (moves) | places the objects, takes their hands away, watches, says yes to each run | the README's commands for that task, in its order | `local check: passed` (task 1); `task complete` |
 | 9 Shut down | | `service rest`, `service release`, `service stop` | `servos released`, `service stopped` |
+| Scored trials (to publish numbers) | places the things as each picture shows, judges each trial | `tools/trials.py plan`, `next`, `go`, `judge`, `report`; run `go` only when they have placed the things and said to go: it moves the arm | every trial of the plan judged |
 
 The service of steps 6 to 9 keeps running: `uv run python -m gso101.service run --real --motion` in its own terminal, or
 in the background (`mkdir -p runs`, then add `> runs/service.log 2>&1 &` with `nohup` in front). `gso101.service status`
