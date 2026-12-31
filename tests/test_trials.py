@@ -21,6 +21,17 @@ def test_layouts_are_drawn_from_the_seed_and_apart(name):
         assert all(np.hypot(*(a - b)) > 50 for i, a in enumerate(spots) for b in spots[:i])
 
 
+@pytest.mark.parametrize("name", list(trials.CRITERIA))
+def test_as_many_layouts_on_the_left_as_on_the_right(name):
+    """Ten layouts drawn freely for the arm on 2026-12-31 all had the box on its right."""
+    robot, _ = trials.planning_robot(sim=True)
+    task = trials.as_on_the_arm(name, load_yaml(f"config/tasks/{name}.yaml"))
+    left = [lay[trials.MAIN[name]][1] > 0 for lay in trials.draw_layouts(name, 4, 11, robot, task)]
+    assert sum(left) == 2
+    orders = {tuple(trials.sides(np.random.default_rng(s), 10)) for s in range(20)}
+    assert all(sum(o) == 0 for o in orders) and len(orders) > 15 and abs(sum(trials.sides(np.random.default_rng(1), 5))) == 1
+
+
 def test_a_wrong_layout_is_refused_with_how_to_move_it():
     planned = {"cube": [200.0, 50.0], "yaw": 0.0, "plate": [200.0, -100.0]}
     seen = {"cube": [230.0, 40.0], "yaw": 40.0, "plate": None}

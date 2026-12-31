@@ -28,13 +28,14 @@ from sim.rings import RingWorld
 GAP = 65.0              # centres of two things at least this far apart, mm
 
 
-def layout(rng, hand: Stacker) -> dict[str, np.ndarray]:
-    """Lay the three things out at random. Redraw spots that are out of reach, hidden by the folded arm or too close."""
+def layout(rng, hand: Stacker, side: int = 0) -> dict[str, np.ndarray]:
+    """Lay the three things out at random. Redraw spots that are out of reach, hidden by the folded arm or too close. side 1 keeps the post to the left of straight ahead, -1 to the right."""
     hidden = np.array(hand.robot.rig["arm_shadow_mm"], np.float32)
     while True:
         spots = {}
         for name, (near, far) in (("peg", (145, 230)), ("flat", (130, 260)), ("tall", (130, 245))):
             r, b = rng.uniform(near, far), np.radians(rng.uniform(-48, 48))
+            b = side * abs(b) if side and name == "peg" else b
             spots[name] = np.array([PAN_AXIS_X + r * np.cos(b), r * np.sin(b)])
         p = list(spots.values())
         if min(np.hypot(*(p[i] - p[j])) for i in range(3) for j in range(i)) < GAP or any(cv2.pointPolygonTest(hidden, (float(x), float(y)), True) > -30 for x, y in p):

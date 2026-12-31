@@ -17,7 +17,9 @@ PATHS = ("/dev/", "/home/", "/Users/")      # a setting naming one of these woul
 
 
 def code_version(root: Path = ROOT) -> dict:
-    """{"commit": hash, "changed": [files differing from that commit]}; both None without git."""
+    """{"commit": hash, "changed": [files differing from that commit]}; both None without git.
+
+    Commits that only add records are passed over: the one named is where the code last changed, so it can be looked up in the published history."""
     def git(*args):
         return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=20)
 
@@ -27,8 +29,11 @@ def code_version(root: Path = ROOT) -> dict:
         return {"commit": None, "changed": None}
     if head.returncode or status.returncode:
         return {"commit": None, "changed": None}
-    files = [line[3:] for line in status.stdout.splitlines()]
-    return {"commit": head.stdout.strip(), "changed": [f for f in files if not f.startswith(RECORDS)]}
+    files, commit = [line[3:] for line in status.stdout.splitlines()], head.stdout.strip()
+    code = git("log", "-1", "--format=%H", "--", ".", f":(exclude){RECORDS}").stdout.strip()
+    if code and git("diff", "--quiet", code, commit, "--", ".", f":(exclude){RECORDS}").returncode == 0:
+        commit = code
+    return {"commit": commit, "changed": [f for f in files if not f.startswith(RECORDS)]}
 
 
 def _git(root: Path, *args) -> str | None:

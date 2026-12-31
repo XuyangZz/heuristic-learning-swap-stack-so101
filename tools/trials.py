@@ -61,6 +61,7 @@ CRITERIA = {
 NEAR_MM, NEAR_DEG = 12.0, 10.0      # how close to the drawn layout the person has to put things
 AROUND = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))         # a layout is kept only if it can be done anywhere that close
 CALLED = {"peg": "post", "flat": "flat ring", "tall": "tall ring"}
+MAIN = {"cube_plate": "cube", "slot_swap": "box", "ring_stack": "peg"}          # the side this thing is on is the side of the layout
 
 
 # ---- the layouts ----
@@ -127,11 +128,18 @@ def rings_can_be_done(hand: Stacker, spots: dict) -> bool:
     return anywhere_close(check)
 
 
-def cube_layout(rng, robot: Robot, task: dict) -> dict:
+def sides(rng, n: int) -> list[int]:
+    """Which side of straight ahead each layout is on, 1 left and -1 right: as many on one as on the other, in random order.
+    Drawn freely, the box of task 2 lands on the left only one time in six (the folded arm hides more of that side), and on 2026-12-31 ten out of ten came out on the right."""
+    return [int(v) for v in rng.permutation([1, -1] * (n // 2) + ([int(rng.choice([1, -1]))] if n % 2 else []))]
+
+
+def cube_layout(rng, robot: Robot, task: dict, side: int = 0) -> dict:
     cube, plate = task["objects"]["cube"], task["objects"]["plate"]
     radius, hidden = plate["shape"]["diameter_mm"] / 2, robot.rig["arm_shadow_mm"]
     while True:
-        at, onto, yaw = polar(rng.uniform(150, 240), rng.uniform(-60, 60)), polar(rng.uniform(170, 240), rng.uniform(-75, 75)), rng.uniform(-45, 45)
+        at, onto, yaw = (rng.uniform(150, 240), rng.uniform(-60, 60)), polar(rng.uniform(170, 240), rng.uniform(-75, 75)), rng.uniform(-45, 45)
+        at = polar(at[0], side * abs(at[1]) if side else at[1])
         if np.hypot(*(at - onto)) < radius + 55 or near(hidden, at, 30) or near(hidden, onto, 10):
             continue
         def check(shift, turn):
@@ -160,18 +168,18 @@ def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list
     from sim.swap import layout as box_layout
     rng, out = np.random.default_rng(seed), []
     hand = Swapper(robot, task) if name == "slot_swap" else Stacker(robot, task) if name == "ring_stack" else None
-    for _ in range(n):
+    for side in sides(rng, n):
         if name == "cube_plate":
-            out.append(cube_layout(rng, robot, task))
+            out.append(cube_layout(rng, robot, task, side))
         elif name == "slot_swap":
-            x, y, yaw, bar = box_layout(rng, hand)
+            x, y, yaw, bar = box_layout(rng, hand, side)
             while not box_can_be_done(hand, x, y, yaw, bar):
-                x, y, yaw, bar = box_layout(rng, hand)
+                x, y, yaw, bar = box_layout(rng, hand, side)
             out.append({"box": [round(x, 1), round(y, 1)], "yaw": round(yaw, 1), "bar": bar})
         else:
-            spots = ring_layout(rng, hand)
+            spots = ring_layout(rng, hand, side)
             while not rings_can_be_done(hand, spots):
-                spots = ring_layout(rng, hand)
+                spots = ring_layout(rng, hand, side)
             out.append({k: v.round(1).tolist() for k, v in spots.items()})
     return out
 
@@ -367,7 +375,8 @@ def make_plan(a):
         task = as_on_the_arm(a.task, task)
     seed = secrets.randbelow(10**6) if a.seed is None else a.seed
     plan = {"task": a.task, "n": a.n, "seed": seed, "created": datetime.now().isoformat(timespec="seconds"), "commit": code["commit"],
-            "criterion": CRITERIA[a.task], "decisions": "fixed rules, no neural network", "drawn_for": "simulation" if a.sim else "real desk",
+            "criterion": CRITERIA[a.task], "drawing": f"random, half of them with the {CALLED.get(MAIN[a.task], MAIN[a.task])} on the arm's left and half on its right, in random order",
+            "decisions": "fixed rules, no neural network", "drawn_for": "simulation" if a.sim else "real desk",
             "calibration": record.calibration(table) if table else None, "layouts": draw_layouts(a.task, a.n, seed, robot, task)}
     folder = RESULTS / f"{datetime.now():%Y%m%d_%H%M%S}_{a.task}"
     folder.mkdir(parents=True)
@@ -538,7 +547,7 @@ def report_text(folder: Path, plan: dict) -> str:
     score = lambda got: f"{sum(d['success'] for d in got)} of {len(got)} ({100 * sum(d['success'] for d in got) / len(got):.0f} %)" if got else "not run"
     out = [f"# {plan['task']}: {plan['n']} random layouts", "",
            f"- Criterion, fixed before the first trial: {plan['criterion']}",
-           f"- Code: commit `{plan['commit']}`; layouts drawn with seed {plan['seed']} ({plan['created']})",
+           f"- Code: commit `{plan['commit']}`; layouts drawn with seed {plan['seed']} ({plan['created']})" + (f", {plan['drawing']}" if plan.get("drawing") else ""),
            f"- Decisions: {plan['decisions']}",
            f"- Real arm: **{score(real)}**{'' if len(real) == plan['n'] or not real else f', {plan['n'] - len(real)} trials still to run'}"
            + ("" if all(d.get("real_arm", True) for d in real) else " (NOT the real arm: a simulated service was used)"),

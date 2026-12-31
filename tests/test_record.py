@@ -31,6 +31,26 @@ def test_the_code_version_tells_a_frozen_copy_from_a_changed_one(tmp_path):
     assert sorted(record.code_version(tmp_path)["changed"]) == ["new.py", "policy.py"]
 
 
+def test_the_commit_named_is_the_one_that_last_changed_the_code(tmp_path):
+    """The robot's copy commits its own records after every batch; those commits are not in the published history."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    (tmp_path / "policy.py").write_text("a = 1\n")
+    git("add", "-A")
+    git("commit", "-qm", "code")
+    code = git("rev-parse", "HEAD")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "trials.jsonl").write_text("{}\n")
+    git("add", "-A")
+    git("commit", "-qm", "records only")
+    assert git("rev-parse", "HEAD") != code == record.code_version(tmp_path)["commit"]
+    (tmp_path / "policy.py").write_text("a = 2\n")
+    git("commit", "-qam", "code again")
+    assert record.code_version(tmp_path) == {"commit": git("rev-parse", "HEAD"), "changed": []}
+
+
 def test_a_run_record_is_written(tmp_path):
     table = tmp_path / "table.json"
     table.write_text(json.dumps({"camera": {"meta": {"time": "2026-12-29T17:41"}}, "report": {"correction": {}}, "wrist": {}}))

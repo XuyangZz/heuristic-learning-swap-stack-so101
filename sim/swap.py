@@ -27,14 +27,16 @@ from sim.rehearse import ZERO_ERROR
 from sim.slots import SlotWorld
 
 
-def layout(rng, hand: Swapper):
+def layout(rng, hand: Swapper, side: int = 0):
     """Lay out the slot box at random, position and angle. Returns (x, y, heading, which slot the bar is in).
 
     14-27 cm from the base axis, 45 degrees to either side, the slots' long side at most 55 degrees off "facing the base". Redraw spots the arm cannot reach or that it hides in photos.
+    side 1 keeps to the left of straight ahead, -1 to the right.
     """
     half, hidden = np.array(hand.geo.box[:2]) / 2 + 6, np.array(hand.shadow(), np.float32)
     while True:
         r, b = rng.uniform(140, 270), rng.uniform(-45, 45)
+        b = side * abs(b) if side else b
         x, y = PAN_AXIS_X + r * np.cos(np.radians(b)), r * np.sin(np.radians(b))
         yaw, bar = b + rng.uniform(-55, 55), str(rng.choice(SIDES))
         a = np.radians(yaw)

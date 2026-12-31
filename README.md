@@ -501,7 +501,7 @@ uv run python -m gso101.service stop
 
 ## Scored trials
 
-For numbers you publish, do not count runs by hand. `tools/trials.py` draws random starting layouts from a recorded seed,
+For numbers you publish, do not count runs by hand. `tools/trials.py` draws random starting layouts from a recorded seed, half of them on each side of the arm,
 names the exact commit, and writes down every trial, failures included.
 
 ```bash

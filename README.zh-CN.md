@@ -418,7 +418,7 @@ uv run python -m gso101.service stop
 
 ## 记分试验
 
-要对外发布的成功率，不要靠手数。`tools/trials.py` 用记录下来的种子随机出题，写明是哪一个提交，每一次都记下来，失败的也在内。
+要对外发布的成功率，不要靠手数。`tools/trials.py` 用记录下来的种子随机出题，左右两边各一半，写明是哪一个提交，每一次都记下来，失败的也在内。
 
 ```bash
 uv run python tools/trials.py plan --task cube_plate --n 10    # 也可以是 slot_swap、ring_stack
