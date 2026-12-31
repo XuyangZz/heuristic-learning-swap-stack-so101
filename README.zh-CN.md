@@ -1,0 +1,471 @@
+# gemini-so101
+
+用一句话指挥 SO-101 机械臂。**Gemini Robotics-ER 看图做决定，本地代码负责测量、运动和安全。** 不需要训练数据，也不训练策略。
+
+[English](README.md)
+
+![抓放任务在仿真里的演练](docs/rehearsal.jpg)
+
+## 能做什么
+
+| 任务 | 做什么 | 相机 | 作者真机上的结果（2026 年 12 月） |
+|---|---|---|---|
+| 一 · `cube_plate` | 把方块放进白盘子 | 头顶 | 能做成，包括由 Gemini 做决定时；没有专门统计成功率 |
+| 二 · `slot_swap` | 把白条从一个槽拔出来，插进另一个槽 | 头顶 + 腕部 | 无人看管连续往返 30 轮，全部成功 |
+| 三 · `ring_stack` | 汉诺塔：把两个环依次套到柱子上 | 头顶 + 腕部 | 无人看管 36 轮成 31 轮；后来改过之后 12 轮成 11 轮 |
+| `anything` | “把胶棒放进盘子”：任意小物件，任意一句话 | 头顶 + 腕部 | 仿真 200 次成 190 次；还没在真机上正式测过 |
+
+这些数字来自作者的机械臂、相机、桌子和灯光。你的环境不一样：机械臂、相机和物体都要先标定或测量。过程和视频：
+[任务一](https://xuyangzz.github.io/projects/so101-cube-plate.html) ·
+[任务二](https://xuyangzz.github.io/projects/so101-slot-swap.html) ·
+[任务三](https://xuyangzz.github.io/projects/so101-ring-stack.html)。
+
+## 现状与已知缺口
+
+上表的数字来自整理发布之前的作者代码。发布版只在一个晚上上过真机（2026 年 12 月 29–30 日，作者的桌面）：
+
+| 任务 | 发布版的结果 |
+|---|---|
+| 1 · `cube_plate` | 相机被挪动过，重新标定后用 Gemini 成功 1 次 |
+| 2 · `slot_swap` | 换槽 4 次全成功（规则版 3 次，Gemini 1 次） |
+| 3 · `ring_stack` | 两个环各套上过一次，是现场排查修补之后；还没按本文从头到尾完整跑通过 |
+| `anything` | 没跑 |
+
+已知缺口：
+
+- **“手里的环”这个修复还没上过真机。** 那晚一个夹得很平的高环被当成歪了（腕部标定在夹指附近偏了几度），被放回了桌上。现在程序每次夹起时会校正一次相机；只在仿真和录下的画面上验证过。
+- **照片和机械臂可能差几毫米**（那晚桌子一侧差 6 mm），足以让抓取失败。`tools/check_wrist.py` 会显示这个差值；之后跑 `--practice aim` 能否消除，还没用这版代码验证过。
+- **头顶照片里的高物体。** 标定纸平铺时定不出镜头中心，那次偏了 31 像素，套对的叠环被读成“顺序错了”。
+- 任务二经常提示腕部相机看不清盒子（4 次换槽出现 3 次），这时它靠头顶照片，结果没问题。
+- Gemini 可能看错照片（有一次把套着扁环的台柱当成空的），这时程序会请人处理。
+- 舵机和相机驱动是为发布重写的，只在作者的机械臂上跑过。
+
+## 交给你的 agent 带你做
+
+用编程 agent（Claude Code、Codex、Cursor 等）打开这个文件夹，对它说：
+
+> 读 AGENTS.md，告诉我这套环境现在到哪一步了，然后一步步带我做。
+
+它先只读检查已经配好了什么（不动机械臂），告诉你还缺什么、哪些地方已知做得不好、哪些步骤要你动手、哪些它来跑；没有你点头，它不会给机械臂上电或让它动。这些规矩写在 [AGENTS.md](AGENTS.md) 里。
+
+## 原理
+
+- Gemini 拿到一张头顶照片、指令和固定的 JSON 格式，说出把什么移到哪里：换一次槽问 2 次，套一次环问 3 次，任意一句话问 2 到 4 次。免费额度每天 20 次。
+- 所有和毫米有关的事都在本地做：找物体、标定、逆运动学、补偿舵机下垂和摩擦的运动，以及每一步前后的检查。
+- `--brain local` 用同一套动作，但由固定规则做决定：不联网，不要密钥。先从它开始。
+
+## 先在仿真里试（不用机械臂，不用密钥）
+
+需要 [uv](https://docs.astral.sh/uv/)。Linux 上仿真用 EGL 渲染；没有显卡就设 `MUJOCO_GL=osmesa`（要先装 OSMesa）。macOS 上也能跑仿真（有一个识别测试结果不同）；真机需要 Linux。
+
+```bash
+git clone <本仓库地址> gemini-so101
+cd gemini-so101
+uv sync
+uv run python -m sim.watch          # 然后打开 http://localhost:8765
+```
+
+`sim.watch` 还可以加 `--task slot_swap`、`--task ring_stack`、`--calibrate`。在远程机器上跑时转发端口：`ssh -L 8765:localhost:8765 用户@主机`。
+
+随机摆放下的成功率（每个进程要几 GB 内存）：
+
+```bash
+uv run python -m sim.swap --runs 8 --workers 4
+```
+
+```bash
+uv run python -m sim.stack --runs 8 --workers 4
+```
+
+```bash
+uv run python -m sim.things 24 --jobs 4
+```
+
+**真机流程的空跑**：背后换成仿真机械臂，经过的是和真机一样的常驻服务。给自己的机械臂上电之前值得走一遍。
+
+```bash
+uv run python -m gso101.service run --sim          # 终端一
+```
+
+```bash
+uv run python tools/calibrate.py arm               # 终端二：机械臂校准，要几分钟
+```
+
+```bash
+uv run python run.py --brain local --yes           # 抓放
+```
+
+```bash
+uv run python -m gso101.service stop
+```
+
+有 [Gemini API 密钥](https://aistudio.google.com/apikey) 的话，可以看看 Gemini 读作者桌面照片读得准不准（10 次调用；免费档每分钟只能调几次，脚本会停一停再继续；照片会发给 Google）：
+
+```bash
+cp .env.example .env    # 然后把密钥填进 .env
+```
+
+```bash
+uv run python tools/try_gemini.py
+```
+
+默认模型是 `gemini-robotics-er-2-preview`，想换别的就在 `.env` 里设 `GEMINI_MODEL`。
+
+## 在自己的机械臂上运行
+
+### 需要什么
+
+| | |
+|---|---|
+| **机械臂** | SO-101 从臂（6 个 STS3215 舵机），装好，用 LeRobot 设好舵机编号并做过校准。不需要主臂。底座不用固定。 |
+| **头顶相机** | USB 网络摄像头，能出 1280×720 MJPG 30 fps；离桌面约 55 cm、在底座前方约 30 cm，几乎垂直向下（倾斜 15° 以内）。左右至少能拍到 70 cm。 |
+| **腕部相机** | 同样的摄像头固定在夹爪上，朝着指尖（SO-ARM100 项目有可打印的支架）。任务二、三和 `anything` 需要它。 |
+| **绿色桌垫** | 整个工作区下面铺一块纯色、不反光的**绿色**桌垫。找物体靠它。 |
+| **标定纸** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf)：A4、横向、按 100% 打印，用尺子量一下上面的 100 mm 校验线。 |
+| **物体** | 任务一：边长约 3 cm 的方块（绿色以外的任何颜色）和直径约 14 cm 的白色纸盘。任务二、三：白色 3D 打印件，见下。 |
+| **电脑** | Linux，有接机械臂和两个相机的 USB 口。另需 `ffmpeg`（每次运行都会录像）、`v4l-utils` 和 `psmisc`（用于检查）。 |
+| **电源开关** | 伸手可及、能**立刻**切断机械臂电源的东西。 |
+
+任务二、三的零件尺寸（单位 mm）。[docs/parts](docs/parts) 里是按这些尺寸生成的 STL（改了任务文件后用 `python tools/make_parts.py` 重新生成），不是作者原来的打印文件。
+
+| 零件 | 尺寸 |
+|---|---|
+| 槽盒 | 50 × 40 × 30，两个 40 × 10、深 19.5 的槽，中间隔 10 mm |
+| 白条 | 38 × 8 × 30 |
+| 柱子 | 底座下口直径 39.5、上口 31、高 15；柱身直径 9，高出底座 40 |
+| 扁环 | 直径 35.5，孔 10，高 12 |
+| 高环 | 直径 27，孔 10，高 37 |
+
+按 100% 打印。两个环都要能在柱子上自由滑动：很多打印机打出来的孔会偏小一点。
+
+### 1. 安装
+
+```bash
+sudo apt install ffmpeg v4l-utils psmisc
+```
+
+```bash
+git clone <本仓库地址> gemini-so101 && cd gemini-so101 && uv sync
+```
+
+离线测试全部跑在仿真里（可选）。每个进程会涨到 3–4 GB，机器小就把 `-n` 调低，或者一次只跑一个文件：
+
+```bash
+uv run pytest -n 5
+```
+
+### 2. 用 LeRobot 设置机械臂
+
+按 [LeRobot 的 SO-101 指南](https://huggingface.co/docs/lerobot/so101) 做（LeRobot 装在它自己的环境里）：
+
+```bash
+lerobot-find-port
+```
+
+```bash
+lerobot-setup-motors --robot.type=so101_follower --robot.port=/dev/ttyACM0
+```
+
+```bash
+lerobot-calibrate --robot.type=so101_follower --robot.port=/dev/ttyACM0 --robot.id=my_follower
+```
+
+校准时，除 `wrist_roll` 外的每个关节都要转到**两端**：本程序把行程的中点当作零位。命令结束时会打印校准文件存在哪里（在 LeRobot 0.6.1 上试过），第 3 步要填这个路径。
+
+本程序不导入 LeRobot。给机械臂上力之前，它会检查舵机里的值和这个文件完全一致、参数和 LeRobot 的默认设置一致，否则拒绝运行；用 LeRobot 连接一次就能恢复这些设置。
+
+### 3. 描述你的环境
+
+```bash
+cp config/rig.example.yaml config/rig.local.yaml
+```
+
+然后填写 `config/rig.local.yaml`（git 会忽略它）：
+
+```bash
+ls -l /dev/serial/by-id/                   # 从臂的端口
+```
+
+```bash
+ls -l /dev/v4l/by-id/ /dev/v4l/by-path/    # 两个相机（取以 -video-index0 结尾的链接）
+```
+
+- 两个同型号摄像头的 `by-id` 名字常常一样：这时用 `by-path`，并且每个相机固定插在同一个 USB 口上。
+- `cameras.top.rough`：头顶相机装在哪里，用卷尺量。`above_mm` 依次是：向前（到底座前沿的距离**加 65**）、偏左（相对底座中线）、离桌面的高度。`turn_deg`：照片里机械臂在下方填 0，在左边填 90，在右边填 -90。**高度要量到约 1 cm 以内**：标定用它推出焦距。
+
+机械臂折叠在休息位（断电时自己也能保持这个姿势），打开电源，运行只读检查。如果你的臂和作者的休息姿势不一样，它会提示你改 `arm.rest_deg`：
+
+```bash
+uv run python tools/preflight.py --servos
+```
+
+它最后会说下一步还缺什么；加 `--task ring_stack`（或别的任务名）可以按那个任务问。
+
+### 4. 量你自己的物体
+
+打开 `config/tasks/cube_plate.yaml`（任务二、三还要改 `slot_swap.yaml`、`ring_stack.yaml`），填**你的**尺寸，然后设 `measured: true`。在那之前真机拒绝运行该任务。任务三要量哪 11 个尺寸见 [docs/ring_sizes.svg](docs/ring_sizes.svg)。
+
+### 5. 标定头顶相机
+
+**为什么：** 相机只看得到像素，机械臂只懂毫米。标定纸上每格正好 27 mm，拍三张之后，程序就知道画面里每一点在桌面上的哪里。只要相机、底座、桌垫不动，这一步做一次就够了。
+
+机械臂保持折叠，这两步舵机不出力。之前开的服务如果还在运行，先按第 9 步停掉。
+
+1. 把方块、盘子等东西都从桌上拿走。用尺子量打印出来的标定纸右下角那条线，应当正好 100 mm。
+2. 在接相机的电脑上启动网页引导，然后打开 http://localhost:8766（想先看一遍，网页里有演示按钮）：
+
+   ```bash
+   uv run python tools/guide.py
+   ```
+
+   网页只在这台电脑上能打开。要在别的电脑上看，先转发端口：`ssh -L 8766:localhost:8766 用户@主机`。
+3. **第一张：** 纸平放在夹爪正前方，离指尖 1–2 cm，**有字的一边朝向机械臂**。网页提示放好了（in place）以后，量这条边到底座前沿的距离（我们量的是 100 mm），填进去，点 **Take photo**。
+4. **第二、三张：** 按网页里的橙色框，把纸先挪到左边，再挪到右边。手拿开，听到提示音就是拍到了，网页自己往下走。
+5. 最后一页，粗蓝线从底座中间穿过，就点 **Yes, finish**。
+6. 把纸收走，别碰机械臂，接着运行（约半分钟）：
+
+   ```bash
+   uv run python tools/find_base.py
+   ```
+
+   它按机械臂的外形找出底座的准确位置，纸放歪了几度在这里改正。
+
+**怎样算过：** 网页给出类似 `camera 557 mm above the desk, error 0.36 px` 的结果（这是我们的数；误差在 0.6 px 以内算好）；`find_base.py` 最后一行是 `saved into the calibration file`；`runs/<时间>_base/overlay.png` 里的红线和黄线压在机械臂的边上。
+
+### 6. 校准机械臂（会动）
+
+**为什么：** 舵机的零位和模型差几度，不校准就抓不准。机械臂先轻碰桌面，量出关节零位和桌面高度；再把方块放到几个位置，拍下实际落在哪里，修正相机和手臂之间剩下的偏差。
+
+**摆桌面：** 只留方块，盘子、标定纸和别的东西全部拿走。方块放在机械臂**左前方**，和折叠着的指尖差不多远、偏左 12–15 cm。正前方那一片是它要碰桌面的地方，要空着：
+
+![机械臂校准时方块放哪里](docs/arm_cal_layout.jpg)
+
+站到电源开关旁边，然后运行：
+
+```bash
+uv run python -m gso101.service run --real --motion     # 终端一，一直开着
+```
+
+```bash
+uv run python tools/calibrate.py arm                    # 终端二，约 4 分钟
+```
+
+**你会看到**
+
+1. 夹爪合上，在桌面上轻点十几下，先近后远。
+2. 夹起方块（第一次抓时爪子张得稍大），在 9 个位置依次放下，每次拍照看实际落点。
+3. 回到折叠姿势。
+
+**怎样算过：** 最后一行是 `passed, you can run the tasks`，也就是校正后平均误差不超过 3 mm、最大不超过 6 mm（我们这次是 1.6 和 3.2）。再用眼睛核对一遍：
+
+```bash
+uv run python tools/calibrate.py check                  # 存一张带坐标网格的照片
+```
+
+图里粗蓝线应当从底座中间穿过，折叠着的机械臂应当落在红框里（你的相机位置和作者不同的话，在 `config/rig.local.yaml` 里改 `arm_shadow_mm`）。
+
+**正常现象，不用管：** 远处的点可能被跳过（`did not feel the table`）；手指夹着方块时，终端一可能打印 `gripper (id 6) reports an alarm: status 0x20`，接着 `alarm cleared`（这是舵机的过载标志）。
+
+**中途停下怎么办：** 如果停在 `cannot see the cube after putting it down`，先改善灯光（见“出问题时”），**把方块挪回左前方**（它现在可能正在机械臂要碰桌面的地方），再运行一次 `calibrate.py arm`。
+
+### 7. 标定腕部相机（任务二、三和 `anything`）
+
+第 6 步的服务保持运行，把标定纸重新放到正前方：
+
+```bash
+uv run python tools/calibrate_wrist.py
+```
+
+机械臂会在纸上方忙几分钟，最多试 90 个姿态（有转、有倾斜，大约一半够得到），解出镜头参数和相机在夹爪上的位置。如果全部照片对不上（超过 4 像素），它会只用手腕摆直时拍的照片重解：手腕转动会扯到腕部相机的线，把相机带弯一点。看 `runs/<时间>_wrist_camera/fingers.jpg`：橙色形状应当压在两根手指上。
+
+**怎样算过：** 最后出现 `saved to config/wrist_camera.json`。作者的机械臂上，全部照片一起解是 5.5 像素，只用摆直的是 2.3 像素（在手指那么近的地方，10 像素约 1 mm）。
+
+不做这一步任务也能跑，只靠头顶相机和关节读数，可靠性会低一些。任务三的腕部相机还要多做一步，要用它的柱子和环（见第 8 步）。
+
+### 8. 运行
+
+**任务一：把方块放进盘子。** 第 6 步的服务要保持运行（停掉过的话，带 `--motion` 重新启动）。
+
+1. 方块和盘子放在左前方或右前方：不要放在正前方 24 cm 以内（那里被夹爪挡住），也尽量别离底座超过 25 cm 左右（太远手臂够得不准）。方块不要放在盘子上。
+2. 手离开桌面，先运行由固定规则做决定的版本：
+
+   ```bash
+   uv run python run.py --brain local
+   ```
+
+3. 每个动作之前它会问 `next: ... Go ahead? [y/N]`。看清楚它要做什么，再输入 `y`。任务一问两次：抓起、放下。
+4. **怎样算过：** 最后出现类似 `local check: passed (cube is 4 mm from the centre of plate)` 的一行。每次运行的照片、视频和日志在 `runs/<时间>_cube_plate_<决策器>/`。
+
+跑通之后换 Gemini 做决定：
+
+```bash
+uv run python run.py --brain gemini
+```
+
+**任务二：换槽。** 把盒子放在 [docs/slot_box_area.jpg](docs/slot_box_area.jpg) 的绿色区域，槽的长边对着底座，或从上往下看顺时针转最多 50°，不要放在折叠着的夹爪正前方。离底座太近、腕部相机会顶到手臂时，程序会告诉你往外挪多少。前半段连续成功 3 次，再做完整交换：
+
+```bash
+uv run python run.py --task slot_swap --practice pull --times 3
+```
+
+```bash
+uv run python run.py --task slot_swap --practice shift --times 3
+```
+
+```bash
+uv run python run.py --task slot_swap --times 3
+```
+
+```bash
+uv run python run.py --task slot_swap --brain gemini --times 10
+```
+
+`config/tasks/slot_swap.yaml` 里是 `wrist_checked: false`：在你亲手确认手腕转到 -90° 时腕部相机线够长之前，真机只往一个方向转。
+
+**任务三：汉诺塔。** 柱子和两个环放在 [docs/ring_area.jpg](docs/ring_area.jpg) 的绿色区域，彼此隔开 5 cm 以上，环平放或立着，不能侧躺。先只看一眼，服务用只读方式（去掉 `--motion` 重启）：
+
+```bash
+uv run python run.py --task ring_stack --look
+```
+
+然后带 `--motion` 重启服务，趁柱子和两个环立在桌上，**标定腕部相机看桌面的位置**（手臂只在它们上方高处移动，约 1.5 分钟）：
+
+```bash
+uv run python tools/check_wrist.py --save
+```
+
+这一步不要跳过。作者的机械臂上不做它时，腕部相机偏 4 到 5 mm，环会被夹指挤飞。程序同时会打印腕部相机和头顶照片相差多少。
+
+接着量整个桌面上照片和手差多少（约 3 分钟，会保存修正后的标定），确认手碰到桌面会退开，再练习：
+
+```bash
+uv run python run.py --task ring_stack --practice aim
+```
+
+```bash
+uv run python run.py --task ring_stack --practice touch
+```
+
+```bash
+uv run python run.py --task ring_stack --practice pick --times 3
+```
+
+```bash
+uv run python run.py --task ring_stack --practice hover --times 3
+```
+
+```bash
+uv run python run.py --task ring_stack
+```
+
+```bash
+uv run python run.py --task ring_stack --brain gemini --times 5
+```
+
+**无人看管连续运行**（任务二、三），只在多次有人看着成功之后用。手臂能自己补救的会自己补救，连续失败会停下，舵机发热会歇一歇；在记录文件夹里放一个叫 `STOP` 的空文件，做完当前这一步就停：
+
+```bash
+uv run python run.py --task slot_swap --cycles 30
+```
+
+```bash
+uv run python run.py --task ring_stack --cycles 30
+```
+
+**任意一句话**（只能在真机上，需要 Gemini）：
+
+```bash
+uv run python run.py --task anything --brain gemini --say "把胶棒放进盘子"
+```
+
+物体最窄处不超过 5 cm、高不超过 6 cm、100 g 以内；绿色的和透明的认不出来。“左”“右”是照片里的左右，也就是从机械臂那边看过去的左右。
+
+### 9. 收工
+
+```bash
+uv run python -m gso101.service rest
+```
+
+```bash
+uv run python -m gso101.service release
+```
+
+```bash
+uv run python -m gso101.service stop
+```
+
+## 哪些能照搬，哪些要重做
+
+| 项目 | 位置 | 在你这里 |
+|---|---|---|
+| 串口、相机设备、校准文件、相机位置 | `config/rig.local.yaml` | **要填** |
+| 物体尺寸 | `config/tasks/*.yaml` | **要量**，然后设 `measured: true` |
+| 头顶相机镜头和位置 | `tools/guide.py` | **要标定**（拍 3 张） |
+| 底座位置 | `tools/find_base.py` | 自动 |
+| 折叠休息位（`arm.rest_deg`） | `config/rig.yaml` | 用 `tools/preflight.py` 检查；不合适就在 `rig.local.yaml` 里改 |
+| 关节零位、桌面高度 | `tools/calibrate.py arm` | **要标定**（手臂会动） |
+| 腕部相机镜头和位置 | `tools/calibrate_wrist.py` | **要标定**（手臂会动） |
+| 腕部相机看桌面的位置（任务三，任务二也用） | `tools/check_wrist.py --save` | **要标定**（手臂会动） |
+| 手臂在照片里挡住的区域（`arm_shadow_mm`、`aside_shadow_mm`） | `config/rig.yaml` | 用 `calibrate.py check` 核对；相机位置不同就改 |
+| 关节摩擦和下垂（`motion.friction_deg`、`support_deg_per_nm`）、腕部相机重量 | `config/rig.yaml` | 先照用；动作发颤或落点偏了再重新量 |
+| 夹爪换算、工作区、速度 | `config/rig.yaml` | 照用；`gripper.closed_pct` 应接近你的夹爪合拢时的读数 |
+| 腕部相机顶底座的余量（`NOOK`）、抓取高度（`feel:`） | 代码和任务文件 | 相机支架不比作者的大就照用 |
+| 翻倒环的分类器（`turned_classifier`） | `config/rig.yaml` | 保持关闭，除非你的环境和作者的很像 |
+
+## 安全
+
+- 手臂会自己动。电源开关放在手边，看着它。`python -m gso101.service hold` 只是让它停在原处，不能代替断电。
+- 上力之前程序会检查端口、有没有别的程序占用、校准文件和舵机寄存器是否一致、舵机参数、温度，以及每个关节的读数是否在校准范围内。有一项不对就不写任何东西，直接停止。上力前还会把发下去的初始目标读回来核对。
+- 手臂由常驻服务托着：任务程序崩了，手臂停在原位，不会掉下来。
+- 相机、底座或桌垫被碰过，就重新标定（第 5、6 步）。`tools/calibrate.py check` 能看出画面还对不对得上。
+
+## 出问题时
+
+| 现象 | 处理 |
+|---|---|
+| `... is not set: copy config/rig.example.yaml ...` | 填写 `config/rig.local.yaml`（第 3 步）。 |
+| `follower port ... not found`、`... camera ... not found` | 检查线和电源，对照 `ls /dev/serial/by-id/`、`ls /dev/v4l/by-id/ /dev/v4l/by-path/` 检查 `rig.local.yaml` 里的路径。 |
+| `... is in use by process N` | 端口或相机被别的程序占着（LeRobot、之前开的网页引导或服务），先关掉。`python -m gso101.service stop` 停服务。 |
+| `the calibration file does not match what the servos store` | 路径指向了别的臂的文件，或之后又校准过。指向正确的文件，或重新运行 `lerobot-calibrate`。 |
+| `servo settings differ from LeRobot's` | 别的程序改过舵机参数。用 LeRobot 连接一次（比如运行 `lerobot-calibrate` 时直接回车沿用现有文件），再试。 |
+| `could not connect to the servos` | 检查舵机电源和线。报错里会点名没应答的舵机；每个舵机都要设好编号（`lerobot-setup-motors`）。 |
+| `joints outside their calibrated range` | 带电时用手把关节扳过头，读数会差一整圈：舵机电源关掉再开。还不行就重新运行 `lerobot-calibrate`。 |
+| `the servos did not take the starting goal` | 丢包了，再试一次。总这样就检查串口线。 |
+| `/dev/ttyACM*` 权限不足 | 把自己加进 `dialout` 组（相机加 `video` 组），重新登录。 |
+| 相机设不了 1280×720 或 30 fps | `v4l2-ctl --list-formats-ext` 看支持什么；在 `rig.local.yaml` 里把 `cameras.<名字>.fps` 设成它支持的值，或换一个相机。 |
+| 引导网页认不出标定纸 | 把纸压平、避开反光、整张都在画面里。橙色框偏得很远的话，检查 `above_mm` 和 `turn_deg`。 |
+| 引导网页说纸不平，或停在“Stop here” | 纸卷了：压平，或在图案外面压住四角。三张照片都在 `runs/<时间>_camera/`。 |
+| `find_base.py` 说模型和照片对不上或定不下来 | 机械臂要折叠、不被遮挡、看得清；重新核对填的到底座的距离。 |
+| `calibrate.py arm` 最后显示 `error too large`（平均超过 3 mm 或最大超过 6 mm） | 桌上只留方块，核对 `cube_plate.yaml` 的尺寸，重做。 |
+| 找不到物体或说 unclear | 用绿色桌垫、避免强反光；任务二里可以关掉几盏灯，让空槽里有阴影（或在白条顶上贴一小块蓝胶带）。 |
+| 方块明明在画面里，却报 `nothing of the right size on the table`（或 `no blob of the right colour and size`） | 反光把方块顶面照白了。挪开、调暗或挡住灯，或把方块挪出亮斑。机械臂校准时要改灯光本身：方块会被放到左右两边。 |
+| 以前能用，现在抓空（`after closing the finger gap is only 3 mm, cube was missed`） | 多半是相机、底座或桌垫动过了。运行 `tools/calibrate.py check`：蓝线不再穿过底座的话，把它挪回原处，或先停掉服务（第 9 步），重做第 5、6 步。 |
+| `calibrate_wrist.py`：只有 N 张照片看到了纸 | 纸要放在正前方，手悬到上方时腕部相机看得见。 |
+| 抓取总偏向一边，或反复说 “the post is not in the ring” | 腕部相机看桌面的位置没标定过，或相机被碰歪、被线拽歪了：运行 `tools/check_wrist.py --save`（用任务三的柱子和环），或重新运行 `tools/calibrate_wrist.py`。 |
+| 夹指一合环就飞出去，或报 `the fingers closed to 3 mm apart, did not catch` | 照片、手臂、腕部相机之间差了几毫米，而夹指两侧只有 8 mm 余量。先运行 `tools/check_wrist.py --save`，再运行 `run.py --task ring_stack --practice aim`。 |
+| 环明明套对了，却说 `the rings on the post are in the wrong order` | 先用眼睛确认。套好的环是靠头顶照片认的，标定对高出桌面的东西可能解得不准。把标定纸压平，重做第 5、6 步，可能会好。 |
+| `no Gemini key found` / 额度用完 | 把密钥写进 `.env`；免费额度每天 20 次。期间可以用 `--brain local`。 |
+| 仿真建不出渲染上下文 | 设 `MUJOCO_GL=osmesa`（要装 OSMesa），或换有显卡的机器。 |
+
+## 目录
+
+| 位置 | 内容 |
+|---|---|
+| `AGENTS.md` | 编程 agent 带人配置和运行时要看的说明 |
+| `run.py` | 运行任务的入口 |
+| `config/` | 通用设置（`rig.yaml`）、你的环境（`rig.local.yaml`）、任务 |
+| `gso101/brain.py` | Gemini 和规则版决策 |
+| `gso101/skills.py`、`motion.py`、`kinematics.py`、`safety.py` | 抓放、执行器、路径检查 |
+| `gso101/camera_cal.py`、`table.py`、`vision.py`、`arm_cal.py`、`hand_eye.py`、`wrist*.py` | 标定和找东西 |
+| `gso101/swap*.py`、`slot*.py`、`drag.py` | 任务二 |
+| `gso101/rings.py`、`stack*.py`、`unstack.py`、`upright.py`、`cycles.py`、`seek.py`、`aim.py`、`checks.py` | 任务三 |
+| `gso101/things.py`、`anything*.py` | 任意一句话 |
+| `gso101/real.py`、`service.py`、`film.py`、`hardware/` | 真机：检查、常驻服务、录像、舵机和相机驱动 |
+| `tools/` | 标定和检查工具 |
+| `sim/` | 仿真 |
+| `tests/` | 离线测试，带几张作者桌面的照片 |
+| `runs/` | 每次运行的照片、视频和日志（自动生成，不提交） |
+
+## 致谢与许可
+
+代码：Apache License 2.0，版权所有 2026 XuyangZz（见 [LICENSE](LICENSE)）。`sim/assets/` 里的机械臂模型来自 TheRobotStudio 和 Ekumen，同样是 Apache-2.0，见 [NOTICE](NOTICE)。

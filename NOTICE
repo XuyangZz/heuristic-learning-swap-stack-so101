@@ -1,0 +1,15 @@
+gemini-so101
+Copyright 2026 XuyangZz
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+-------------------------------------------------------------------------------
+Third-party models included in this repository
+-------------------------------------------------------------------------------
+
+SO-101 robot description and meshes (sim/assets/)
+  Source: https://github.com/TheRobotStudio/SO-ARM100 (Simulation/SO101/)
+  Copyright TheRobotStudio and contributors. Apache License 2.0.
+  Packaged and modified by Ekumen: GeminiRobotics-SO101, Copyright 2026 Ekumen.
+  This product includes software developed at Ekumen (https://www.ekumenlabs.com/).
+  See sim/assets/NOTICE, sim/assets/LICENSE and sim/assets/UPSTREAM_README.md.

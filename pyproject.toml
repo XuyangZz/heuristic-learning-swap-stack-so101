@@ -1,0 +1,28 @@
+[project]
+name = "gemini-so101"
+version = "0.1.0"
+description = "Gemini Robotics decides, local code moves: pick-and-place for an SO-101 arm"
+license = "Apache-2.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "numpy>=2,<3",
+  "scipy>=1.13",
+  "opencv-python-headless>=4.10,<5",
+  "mujoco>=3.3,<4",
+  "pyyaml>=6",
+  "pydantic>=2.8,<3",
+  "google-genai>=2.17,<3",
+  "rustypot>=1.13.1,<2",
+  "pillow>=10",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-xdist>=3.6"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

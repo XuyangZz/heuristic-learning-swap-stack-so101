@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera calibration</title>
+<style>
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { margin: 0; font: 15px/1.55 -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; background: #14181a; color: #eef2f2 }
+  main { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(320px, 1fr); gap: 18px; padding: 12px 16px; max-width: 1500px; margin: auto }
+  #say { font-size: 24px; font-weight: 600; line-height: 1.35; min-height: 40px; margin-bottom: 8px; color: #ffb45e }
+  #hint { font-size: 20px; font-weight: 600; min-height: 34px; margin-top: 8px; color: #cfd9d9 }
+  .good { color: #5fe0b0 !important }
+  .cam { position: relative }
+  .cam img { width: 100%; display: block; border-radius: 8px; background: #222; aspect-ratio: 16 / 9 }
+  .cam svg { position: absolute; inset: 0; width: 100%; height: 100% }
+  .cam text { font-size: 40px; font-weight: 700; fill: #ffb45e; paint-order: stroke; stroke: #000a; stroke-width: 8px }
+  .small { font-size: 13px; color: #a9b7b7; margin: 4px 0 }
+  nav { display: flex; gap: 6px; margin-bottom: 10px }
+  nav button { flex: 1; padding: 6px 2px; margin: 0; background: #2a3133; font-weight: 500; font-size: 14px; white-space: nowrap; border: 2px solid transparent }
+  nav .now { background: #1f7a66 }
+  nav .open { border-color: #eef2f2 }
+  h1 { font-size: 20px; margin: 0 0 6px }
+  p { margin: 6px 0 }
+  ol { margin: 6px 0; padding-left: 22px }
+  li { margin: 3px 0 }
+  article img { width: 100%; display: block; border-radius: 6px; margin: 8px 0 }
+  article svg { width: 100%; display: block; background: #1d2325; border-radius: 6px; margin: 8px 0 }
+  article svg text { font-size: 13px; fill: #dfe7e7 }
+  .why { background: #1d2325; border-radius: 8px; padding: 8px 12px }
+  button { font: inherit; font-weight: 600; color: #fff; background: #1f8a70; border: 0; border-radius: 8px; padding: 9px 16px; margin: 6px 6px 0 0; cursor: pointer }
+  button:disabled { background: #39423f; color: #8b9694; cursor: default }
+  .plain { background: #2a3133; font-weight: 400 }
+  :focus-visible { outline: 3px solid #ffb45e; outline-offset: 2px }
+  .note { display: flex; align-items: center; gap: 10px; background: #3a2f1c; border-radius: 8px; padding: 6px 10px; margin-bottom: 10px }
+  .note span { flex: 1 }
+  .note button { padding: 5px 12px; margin: 0; white-space: nowrap }
+  #measure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; background: #1d2325; border-radius: 8px; padding: 8px 12px; margin-top: 8px }
+  #measure label { display: flex; align-items: center; gap: 6px }
+  #measure button { margin: 0 0 0 auto }
+  input[type=number] { font: inherit; width: 72px; padding: 4px 8px; border-radius: 6px; border: 1px solid #56636a; background: #0f1314; color: #fff }
+  #error { color: #ff9d9d; font-size: 16px; font-weight: 600; margin-top: 8px }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr } }
+</style>
+<main>
+  <section>
+    <div id="say" aria-live="polite"></div>
+    <div class="cam">
+      <img src="/live" alt="Live picture from the overhead camera">
+      <svg viewBox="0 0 1280 720" aria-hidden="true">
+        <g id="aim" hidden>
+          <polygon id="box" fill="#ffb45e" stroke="#ffb45e" stroke-width="8" stroke-linejoin="round"/>
+          <text id="boxText" text-anchor="middle">lay the sheet here</text>
+        </g>
+      </svg>
+    </div>
+    <div id="hint"></div>
+    <div id="error" role="alert"></div>
+    <div id="measure" hidden>
+      <label>Sheet edge to front of base <input id="gap" type="number" min="50" max="200" step="1" inputmode="decimal"> mm</label>
+      <button id="shoot">Take photo</button>
+    </div>
+    <p class="small">Live picture from the overhead camera; the arm is at the bottom of it.<label style="display:inline-flex;margin:0 0 0 12px;gap:5px"><input type="checkbox" id="voice" checked>Voice prompts</label></p>
+    <p class="small">If a step is stuck for more than a minute, stop retrying and see Troubleshooting in the README.</p>
+  </section>
+  <section>
+    <nav>
+      <button data-step="ready">Get ready</button>
+      <button data-step="front">1 Front</button>
+      <button data-step="left">2 Left</button>
+      <button data-step="right">3 Right</button>
+      <button data-step="done">4 Check</button>
+    </nav>
+    <div id="peek" class="note" hidden><span id="peekText"></span><button id="back">Back</button></div>
+    <div id="demoNote" class="note" hidden><span>This is a demo with a virtual sheet. Just watch, there is nothing to do.</span><button id="stop">End demo</button></div>
+
+    <article id="ready" hidden>
+      <h1>Three photos in total, with the sheet flat on the desk</h1>
+      <p class="why"><b>What is this for?</b> The camera only sees pixels; the arm only understands millimetres. Every square on the sheet is exactly 27 mm, so from the photos the computer knows where each point of the picture is on the desk. As long as the camera does not move, you never have to do this again.</p>
+      <ol>
+        <li>Take the cube, plate, slot box and other things off the table. Leave the arm as it is; it will not move.</li>
+        <li>Have the printed sheet and a ruler ready. Measure the line at the bottom right of the sheet: it must be exactly 100 mm.</li>
+        <li>If the sheet is curled, bend it back by hand. A slight curl is fine; no need to glue it to cardboard.</li>
+      </ol>
+      <img src="{{calibration_board_A4.png}}" alt="Calibration board: a black and white chequered pattern with a line of text and an arrow at the bottom" style="width:56%">
+      <button data-do="start">Ready, start</button>
+      <button data-do="demo" class="plain">Watch the demo first</button>
+    </article>
+
+    <article id="front" hidden>
+      <h1>Photo 1: in front of the gripper</h1>
+      <img src="{{guide_board.jpg}}" alt="Correctly placed: the sheet lies in front of the gripper, the edge with text facing the arm">
+      <ol>
+        <li>Lay the sheet flat in front of the gripper, 1 to 2 cm from the gripper tips.</li>
+        <li><b>The edge with text faces the arm</b>; place it the way the orange box shows. A little crooked is fine, it is corrected later using the arm itself.</li>
+        <li>Measure roughly how far it is from the <b>edge of the sheet to the front of the base</b>, type it below the picture and click "Take photo".</li>
+      </ol>
+      <svg viewBox="0 0 320 104" role="img" aria-label="Which distance to measure, seen from the side">
+        <line x1="8" y1="72" x2="312" y2="72" stroke="#4d8f86" stroke-width="5"/>
+        <path d="M14 69V38h44v31z" fill="#dcdfe0"/><text x="20" y="58" style="fill:#14181a">base</text>
+        <path d="M34 38V18h72l34 34" stroke="#dcdfe0" stroke-width="9" fill="none" stroke-linejoin="round" stroke-linecap="round"/><text x="146" y="44">gripper tips</text>
+        <rect x="164" y="66" width="140" height="4" fill="#fff"/><text x="212" y="60">sheet</text>
+        <path d="M58 76V92M164 76V92M60 86H162M66 82l-7 4 7 4M156 82l7 4-7 4" stroke="#ff7b6b" stroke-width="2" fill="none"/>
+        <text x="170" y="96" style="fill:#ff9d8f">measure this: ~125 mm</text>
+      </svg>
+      <p class="small">The sheet does not reach the base (the gripper is in the way); that is why you measure the gap.</p>
+    </article>
+
+    <article id="left" hidden>
+      <h1>Photo 2: move the sheet to the left</h1>
+      <img src="{{guide_left.jpg}}" alt="Correctly placed: the sheet lies flat on the left side of the picture">
+      <ol>
+        <li>Lay the sheet flat inside the <b>orange box</b> in the picture. A little crooked is fine; nothing to measure this time.</li>
+        <li>Take your hands away. A beep means the photo is taken, and the page moves on by itself.</li>
+      </ol>
+    </article>
+
+    <article id="right" hidden>
+      <h1>Photo 3: move the sheet to the right</h1>
+      <img src="{{guide_right.jpg}}" alt="Correctly placed: the sheet lies flat on the right side of the picture">
+      <ol>
+        <li>As before, lay it flat inside the <b>orange box</b> on the right; nothing to measure.</li>
+        <li>Take your hands away. After the beep all photos are done.</li>
+      </ol>
+    </article>
+
+    <article id="done" hidden>
+      <h1>Last, check the blue line</h1>
+      <p>The picture now has a grid on it. <b>The thick blue line must run through the middle of the base</b>, like this:</p>
+      <img src="{{guide_grid.jpg}}" alt="Correct: the thick blue line runs through the middle of the base">
+      <button data-do="finish">Yes, finish</button>
+      <button data-do="again" class="plain">No, retake the front photo</button>
+      <p class="small" id="result"></p>
+    </article>
+
+    <article id="stuck" hidden>
+      <h1>Stop here, no more photos</h1>
+      <p>Retaking did not make the photos agree, so this does not look like a placement mistake. The photos and data are saved.</p>
+      <p><b>See Troubleshooting in the README.</b> The files are in the newest <code>runs/…_camera</code> folder. You can close this page and press Ctrl+C in the terminal.</p>
+      <button data-do="restart" class="plain">Start over</button>
+    </article>
+
+    <article id="end" hidden>
+      <h1 class="good">All done</h1>
+      <p>You can put the sheet away and close this page.</p>
+      <p><b>From now on do not move the camera, the arm base or the mat.</b></p>
+      <p>Next: the arm calibration, described in the README.</p>
+    </article>
+  </section>
+</main>
+<script>
+  const $ = id => document.getElementById(id), all = q => document.querySelectorAll(q);
+  const NAME = { ready: "Get ready", front: "Photo 1", left: "Photo 2", right: "Photo 3", done: "Check" };
+  const SAY = {
+    ready: 'Read the panel on the right, then click "Ready, start"', front: "Photo 1: lay the sheet flat in front of the gripper", left: "Photo 2: move the sheet into the box on the left", right: "Photo 3: move the sheet into the box on the right",
+    done: "Check that the thick blue line runs through the middle of the base", stuck: "Stop here, no more photos needed", end: "All done"
+  };
+  let now = "", view = "", count = 0, demo = false, line = "", hint = "", wrong = "", since = 0, audio = null;
+
+  // ---- sound ----
+  const context = () => { audio = audio || new AudioContext(); audio.resume(); return audio };
+  function beep(freq, sec) {
+    try {
+      const a = context(), o = a.createOscillator(), g = a.createGain();
+      o.frequency.value = freq; g.gain.value = .25;
+      o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + sec);
+    } catch (e) { }
+  }
+  function speak(text) {
+    if (!text || !$("voice").checked || !window.speechSynthesis) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/\(.*?\)/g, "").replace(/["“”]/g, "")); u.lang = "en-US"; u.rate = 1.05;
+    speechSynthesis.speak(u);
+  }
+  document.body.addEventListener("pointerdown", () => { try { context() } catch (e) { } });
+  $("voice").onchange = () => { if (!$("voice").checked && window.speechSynthesis) speechSynthesis.cancel() };
+
+  // ---- right side: which step's instructions to show ----
+  function open(step) {
+    view = step;
+    all("article").forEach(a => a.hidden = a.id !== step);
+    all("nav button").forEach(b => {
+      b.classList.toggle("now", b.dataset.step === now); b.classList.toggle("open", b.dataset.step === step);
+      if (b.dataset.step === now) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+    });
+    $("peek").hidden = demo || view === now || !NAME[now];
+    $("peekText").textContent = `You are still at "${NAME[now]}". This is only a preview; the page jumps here when you get to this step.`;
+  }
+  all("nav button").forEach(b => { b.dataset.text = b.textContent; b.onclick = () => open(b.dataset.step) });
+  $("back").onclick = () => open(now);
+
+  // ---- buttons ----
+  const send = q => fetch("/set?" + new URLSearchParams(q));
+  all("[data-do]").forEach(b => b.onclick = () => send({ do: b.dataset.do }));
+  $("stop").onclick = () => send({ do: "stop" });
+  $("shoot").onclick = () => {
+    if ($("gap").value === "") { $("error").textContent = "First measure from the sheet edge to the front of the base, and type it here"; $("gap").focus(); return }
+    send({ do: "shoot", gap: $("gap").value });
+  };
+
+  // ---- left side: the orange box ----
+  function aim(s) {
+    const show = s.target && !s.good;                       // once it is in place keep only the green outline on the sheet, so two boxes do not overlap
+    $("aim").toggleAttribute("hidden", !show);
+    if (!show) return;
+    const empty = !s.hint || s.hint.startsWith("no calibration board") || s.hint.startsWith("move the sheet"), mid = i => s.target.reduce((a, p) => a + p[i], 0) / 4;
+    $("box").setAttribute("points", s.target.map(q => q.join(" ")).join(" "));
+    $("box").setAttribute("fill-opacity", empty ? .18 : 0);
+    $("boxText").toggleAttribute("hidden", !empty);
+    $("boxText").setAttribute("x", mid(0)); $("boxText").setAttribute("y", mid(1) + 14);
+  }
+
+  // ---- ask for progress every 150 ms ----
+  async function poll() {
+    let s;
+    try { s = await (await fetch("/state")).json() } catch (e) {
+      if (now !== "end") $("error").textContent = "The program has stopped. To continue, run the same command again in a terminal, then reload this page";
+      return now === "end" ? 0 : setTimeout(poll, 1000);
+    }
+    const fresh = s.step !== now || s.demo !== demo;
+    if (s.demo !== demo) { demo = s.demo; $("gap").value = ""; count = s.taken.length }
+    if (s.taken.length > count) s.step === "done" ? beep(1320, .4) : beep(880, .15);
+    count = s.taken.length;
+    if (fresh) { now = s.step; open(now) }
+    $("demoNote").hidden = !demo;
+    if (demo && now === "front") $("gap").value = 125;
+    all("nav button").forEach(b => b.textContent = (s.taken.includes(b.dataset.step) ? "✓ " : "") + b.dataset.text);
+
+    const text = s.retake ? `${NAME[now]} again: flatten the sheet first` : SAY[now];
+    if (text !== line || (fresh && s.error)) { line = text; $("say").textContent = line; if (now !== "ready") speak(s.error ? s.error : line) }
+    if (s.hint !== hint) { hint = s.hint; $("hint").textContent = hint; since = Date.now(); if (s.good && now === "front") speak(hint) }
+    else if (s.target && hint && !s.good && Date.now() - since > 6000) { speak(hint); since = Date.now() + 4000 }
+    $("hint").classList.toggle("good", s.good);
+    $("say").classList.toggle("good", now === "end");
+    aim(s);
+
+    all("article button").forEach(b => b.disabled = demo || b.closest("article").id !== now);
+    $("measure").hidden = now !== "front";
+    $("gap").disabled = demo;
+    $("shoot").disabled = demo || !s.good || s.busy;
+    $("shoot").textContent = s.busy ? "Taking photo…" : "Take photo";
+    $("result").textContent = s.result;
+    if (s.error || fresh || now !== "front") $("error").textContent = s.error;
+    if (now === "end") return;
+    setTimeout(poll, 150);
+  }
+  poll();
+</script>
+</html>

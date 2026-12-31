@@ -1,0 +1,32 @@
+# Your own rig. Copy this file to config/rig.local.yaml and fill it in:
+#
+#   cp config/rig.example.yaml config/rig.local.yaml
+#
+# The copy stays on your machine (git ignores it). Whatever you write there overrides config/rig.yaml, so you can also
+# change shared settings there.
+
+follower:
+  # The follower arm's serial port. Use the stable link, not /dev/ttyACM0: those numbers change between reboots.
+  #   ls -l /dev/serial/by-id/
+  port: /dev/serial/by-id/usb-XXXXXXXX-if00
+  # The LeRobot calibration file of this arm (README, step 2). lerobot-calibrate prints its path when it finishes; where
+  # it lies depends on the LeRobot version.
+  calibration: ~/.cache/huggingface/lerobot/calibration/robots/so_follower/my_follower.json
+
+# Optional: the leader arm's port, if one is plugged in. It is never opened; this only makes sure that the follower port
+# above does not point to the leader by mistake.
+# leader_port: /dev/serial/by-id/usb-XXXXXXXX-if00
+
+cameras:
+  top:                          # the overhead camera
+    #   ls -l /dev/v4l/by-id/ /dev/v4l/by-path/        (take the ...-video-index0 link)
+    # Two webcams of the same model often share one by-id name: use by-path then, and keep each in its own USB port.
+    path: /dev/v4l/by-id/usb-XXXXXXXX-video-index0
+    # Where you mounted it, measured with a tape. It is used to draw the hint boxes and for what flat calibration sheets
+    # cannot show, the focal length. The height matters: measure it to about 1 cm.
+    rough:
+      above_mm: [300, 0, 560]   # the lens: forward (distance in front of the base's front edge + 65), left, above the desk, in mm
+      turn_deg: 0               # 0: the arm is at the bottom of the picture; 90: on the left; -90: on the right
+  wrist:                        # leave this block out if you have no wrist camera: task 1 does not need one
+    path: /dev/v4l/by-id/usb-XXXXXXXX-video-index0
+    # turned_classifier: true   # only with a camera mount, gripper and rings like the authors' (see config/rig.yaml)

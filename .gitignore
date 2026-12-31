@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.codegraph/
+
+# keys
+.env
+.env.*
+!.env.example
+
+# your rig and what the calibration tools write
+config/rig.local.yaml
+config/wrist_camera.json
+config/table*.json
+config/lens.json
+config/seek_*.json
+config/wrist_learned*.json
+
+# recordings and pictures of runs
+runs/
+
+# written by MuJoCo when rendering
+MUJOCO_LOG.TXT
+
+.DS_Store

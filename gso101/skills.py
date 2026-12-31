@@ -1,0 +1,393 @@
+"""Pick, place, rest and look. Every skill computes and checks its whole path first and moves only if it passes.
+
+Heights are always "fingertip height above the table". A skill ends with the arm either at travel height or at rest.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from .kinematics import PAN_AXIS_X, TIP_Z, Gripper, Kinematics, Unreachable, grasp_point
+from .safety import Envelope, SafetyError, Surface, densify
+from .table import Table
+from .vision import Found, Scene
+
+
+class SkillError(RuntimeError):
+    """The skill did not finish; the arm is stopped at a safe height. code is for the program, the text for people and the model."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+BLOCKED_MM = 7.0                            # after lowering, this much higher than intended means it touched something
+LOWER_SPEED, LIFT_SPEED = 0.35, 0.5         # speed of lowering and lifting, 1 is the speed of travelling; lowering is about 25 mm per second
+LIGHT, FIRM = 1.9, 3.5                      # how many times the joint friction may be used: gentle going down, so it does not press hard on things;
+                                            # stronger where nothing can be in the way, so it does not stick
+CLEAR_MM = 8.0                              # if the held object and whatever is below are further apart than this, they cannot touch
+ABOVE_DEG, READY_DEG = 0.6, 1.5             # this close after travelling counts as there: no stopping to get more precise; lowering corrects it anyway,
+                                            # and photos need even less precision
+TOUCH_SPEED, TOUCH_LAG_MM = 0.12, 1.8       # touching lowers about 10 mm per second; stop when the tip lags this much extra, about 0.2 N
+TOUCH_FROM_MM = 45.0                        # lower slowly from this high. Friction must be overcome at the start, the lag of the first ten mm is not real
+
+
+def first_contact(command, actual) -> int | None:
+    """Commanded and measured fingertip height (mm, in time order) while going down -> index of the first sample touching
+    something, or None.
+
+    Real joints have a lot of friction: after starting, the lag grows for ten-odd mm before it is steady, and that must
+    not count as contact. So first find a steady 8 mm stretch from the bottom up, then see whether below it the lag
+    grows more and more; the knee is the moment of contact. Without a steady stretch it is unclear: None.
+    """
+    command, actual = np.asarray(command, float), np.asarray(actual, float)
+    down = np.flatnonzero(np.diff(command, prepend=command[0] + 1) < -0.02)        # the samples still going down
+    if len(down) < 60:
+        return None
+    c, behind = command[down], (actual - command)[down]
+    x = np.arange(c.min(), c.max(), 0.5)
+    level = np.array([behind[np.abs(c - v) < 1.0].mean() for v in x])
+    n = 16
+    flat = next((i for i in range(len(x) - n) if np.ptp(level[i:i + n + 1]) < 0.9
+                 and -0.08 < np.polyfit(x[i:i + n + 1], level[i:i + n + 1], 1)[0] < 0.15), None)
+    if flat is None:
+        return None
+    use = c <= x[flat + n]
+    c, behind, down = c[use], behind[use], down[use]
+    best = None
+    for knee in np.arange(c.min() + 1.0, c.max() - 3.0, 0.2):
+        a = np.c_[np.ones(len(c)), np.clip(knee - c, 0, None)]
+        fit = np.linalg.lstsq(a, behind, rcond=None)[0]
+        miss = float(np.sqrt(np.mean((behind - a @ fit)**2)))
+        if best is None or miss < best[0]:
+            best = miss, knee, fit[1]
+    if best is None:
+        return None
+    miss, knee, slope = best
+    if slope < 0.15 or slope * (knee - c.min()) < max(1.0, 2.5 * miss):         # not enough lag, do not call it contact
+        return None
+    return int(down[np.abs(c - knee).argmin()])
+
+
+def _wrap(a, turn=360.0):
+    return (a + turn / 2) % turn - turn / 2
+
+
+class Robot:
+    def __init__(self, arm, rig: dict, limits_deg, table: Table):
+        self.arm, self.rig, self.table = arm, rig, table
+        self.cam = table.camera
+        self.kin = Kinematics(limits_deg, rig["arm"]["roll_range_deg"], table.zero)
+        g = rig["gripper"]
+        self.gripper = Gripper(self.kin, g["touch_deg"], g["span_deg"])
+        self.env = Envelope(self.kin, rig, Surface(table.surface))
+        self.travel = rig["workspace"]["travel_mm"]
+        self.tilt = rig["workspace"]["max_tilt_deg"]
+        self.holding: dict | None = None
+        self.last_place: dict | None = None
+        self.last_pick: dict | None = None
+
+    # ---- paths ----
+    def _ref(self):
+        return np.asarray(self.arm.state()["ref"], float)
+
+    def _gap(self):
+        return self.gripper.gap_mm(self.arm.state()["measured"][5])
+
+    def at_rest(self) -> bool:
+        return bool(np.abs(self._ref()[:5] - self.rig["arm"]["rest_deg"]).max() < 3.0)
+
+    def _target(self, xy, height):
+        return np.array([xy[0], xy[1], float(self.env.surface.z(xy[0], xy[1])) + height])
+
+    def _solve(self, xy, height, local, yaw, **kw):
+        kw.setdefault("max_tilt_deg", self.tilt)
+        return self.kin.solve(self._target(xy, height), local, yaw, **kw)
+
+    def _go(self, path, speed=1.0, contact=0.0, tip_min=None, gentle=False, tol=None, stall=0.0, press=None):
+        path = densify(np.vstack([self._ref()[None, :5], np.atleast_2d(path)]))
+        self.env.check(path, self._gap(), tip_min)
+        return self.arm.follow(path[1:], speed, contact, gentle, tol, stall, press)
+
+    def _glide(self, path, speed, firm=FIRM):
+        """Always go like this when the fingertip is low: in one go, without stopping.
+
+        Friction and arm weight are compensated ahead, so the hand is usually only 2-3 mm off. With _go it sticks and
+        breaks free segment by segment: putting down on the plate on the real arm it drifted 5.6 mm forwards on the way
+        down and swept 9 mm back while lifting after release, dragging the cube askew.
+        """
+        path = densify(np.vstack([self._ref()[None, :5], np.atleast_2d(path)]))
+        self.env.check(path, self._gap())
+        return self.arm.glide(path[1:], speed, firm)
+
+    def _vertical(self, q_from, xy, h_from, h_to, local, yaw, lean=0.0):
+        """Straight up or down above xy. Solved point by point, so the path really is straight."""
+        steps = max(1, int(np.ceil(abs(h_to - h_from) / 5.0)))
+        path, q = [], q_from
+        for h in np.linspace(h_from, h_to, steps + 1)[1:]:
+            q = self._solve(xy, h, local, yaw, seed_deg=q, near=True, lean_deg=lean)
+            path.append(q)
+        return path
+
+    def _lower(self, path, top_mm):
+        """Lower along a vertical path in one go. Returns (result, height above the table); contact if stopped by something.
+
+        top_mm: how low the fingertip must be before it can touch anything. Stuck above that can only be a stiff joint,
+        so push a bit harder and go on.
+        The push is limited and stops on contact. Whether it touched is judged only by where it stopped: well above the
+        intended height counts.
+        """
+        done = self._glide(path, LOWER_SPEED, LIGHT)
+        height = self.env.heights(done.measured_deg[:5], self._gap())[1]
+        if done.status == "stuck" and height > top_mm + CLEAR_MM:
+            done = self._glide([q for q in path if self.env.heights(q, self._gap())[1] < height - 1.0], LOWER_SPEED)
+            height = self.env.heights(done.measured_deg[:5], self._gap())[1]
+        done.status = "contact" if height > self.env.heights(path[-1], self._gap())[1] + BLOCKED_MM else "done"
+        return done, height
+
+    def _back_up(self, path):
+        """Back off from where it stopped along the way down. path is in the order of lowering. Only take the part higher than
+        now, so it does not press down again first."""
+        gap = self._gap()
+        now = self.env.heights(self._ref()[:5], gap)[1]
+        higher = [q for q in path[::-1] if self.env.heights(q, gap)[1] > now + 1.0]
+        self._glide(higher or path[:1], LIFT_SPEED)
+
+    def _hand_y(self, xy) -> float:
+        """How far a point on the table is off right now across the finger faces."""
+        p, r = self.kin.pose(self.arm.state()["measured"][:5])
+        return float((r.T @ np.array([xy[0] - p[0], xy[1] - p[1], 0.0]))[1])
+
+    def _sweep(self, q_from, q_to, local):
+        """Swing round the base at travel height instead of a straight line, so it does not pass near the base."""
+        def polar(q):
+            p = self.kin.point(q, local)
+            return np.hypot(p[0] - PAN_AXIS_X, p[1]), np.degrees(np.arctan2(p[1], p[0] - PAN_AXIS_X)), self.kin.jaw_yaw_deg(q)
+
+        (r0, b0, y0), (r1, b1, y1) = polar(q_from), polar(q_to)
+        # the direction of wrist rotation follows the wrist joint angle; the shortest angle would exceed the limit
+        turn = (b1 - b0) + self._roll_sign() * (q_to[4] - q_from[4])
+        n = max(1, int(np.ceil(max(abs(r1 - r0) / 12.0, abs(b1 - b0) / 5.0, abs(turn) / 10.0))))
+        path, q = [], q_from
+        for s in np.linspace(0, 1, n + 1)[1:]:
+            b = np.radians(b0 + s * (b1 - b0))
+            r = r0 + s * (r1 - r0)
+            xy = (PAN_AXIS_X + r * np.cos(b), r * np.sin(b))
+            q = self._solve(xy, self.travel, local, y0 + s * turn, seed_deg=q, near=True)
+            path.append(q)
+        return path
+
+    def _roll_sign(self):
+        q = np.array([0.0, 15.0, 45.0, 30.0, 0.0])
+        return np.sign(_wrap(self.kin.jaw_yaw_deg(q + [0, 0, 0, 0, 5.0]) - self.kin.jaw_yaw_deg(q)))
+
+    def ready_pose(self, local=None):
+        local = grasp_point(30) if local is None else local
+        r = self.rig["arm"]["ready_radius_mm"]
+        return self._solve((PAN_AXIS_X + r, 0.0), self.travel, local, 0.0, seed_deg=(0, -30, 60, 60, 0))
+
+    def _hover_path(self, q_to, local):
+        """From the present position to above the target. From rest, lift to the ready pose first; if low, lift straight first."""
+        path, q = [], self._ref()[:5]
+        if self.at_rest():
+            q = self.ready_pose()
+            path.append(q)
+        else:
+            tip, height = self.env.heights(q, self._gap())
+            if height < self.travel - 6:
+                p = self.kin.point(q, local)
+                path += self._vertical(q, p[:2], height, self.travel, local, self.kin.jaw_yaw_deg(q))
+                q = path[-1]
+        return path + self._sweep(q, q_to, local)
+
+    # ---- basic actions ----
+    def start(self):
+        """Settle into place before starting work. A hand-folded pose differs from the rest pose by a few degrees; move there slowly."""
+        q, rest = self._ref()[:5], np.array(self.rig["arm"]["rest_deg"])
+        if self.at_rest():
+            return
+        if np.all(np.abs(q - rest) <= [25, 8, 14, 30, 40]):
+            self._go([rest], 0.4)
+            self.arm.relax()
+        elif self.kin.tilt_deg(q) > 15 or self.env.heights(q, self._gap())[1] < self.travel - 10:
+            raise SkillError("start_pose", f"the arm is not near the rest pose (joints {q.round().tolist()}). Hold it, switch off the power, fold it by hand and start again")
+
+    def ready(self):
+        """Ready pose: gripper vertical in front, not covering the table; photos are taken from here when holding something."""
+        if self.at_rest():
+            self._go(self.ready_pose(), tol=READY_DEG)
+        else:
+            local = grasp_point(self.holding["width_mm"] if self.holding else 30)
+            self._go(self._hover_path(self.ready_pose(local), local), tol=READY_DEG)
+
+    def rest(self):
+        """Go back to the rest pose. Not allowed while holding something: put it down first."""
+        if self.holding:
+            raise SkillError("holding", "still holding something, cannot go to the rest pose")
+        if self.at_rest():
+            return
+        self.ready()
+        self.arm.grip(self.rig["arm"]["rest_gripper_pct"])
+        self._go([self.rig["arm"]["rest_deg"]])
+        self.arm.relax()
+
+    def look(self) -> Scene:
+        """Take a photo with the arm not covering the table."""
+        if not self.at_rest():
+            self.ready()
+        return self.snap(self.rig["arm_shadow_mm"])
+
+    def snap(self, shadow_mm) -> Scene:
+        """Take a photo in the present pose, using only frames after everything has settled. shadow_mm is the table area the arm covers right now."""
+        self.arm.idle(0.4)
+        since = self.arm.now()
+        for _ in range(20):
+            image, stamp = self.arm.frame("top")
+            if stamp >= since:
+                return Scene(image, self.cam, {**self.rig, "arm_shadow_mm": shadow_mm})
+            self.arm.idle(0.05)
+        raise SkillError("camera", "could not get a fresh overhead picture")
+
+    def _yaw_options(self, spec, yaw_deg, xy):
+        """Allowed closing directions for an object."""
+        along = spec["grasp"].get("along", "any")
+        if spec["shape"]["type"] == "cylinder":
+            b = float(np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)))
+            return [b + d for d in (0.0, 30.0, -30.0)]
+        turn = float(np.degrees(np.arctan2(self.cam.correction[1, 0], self.cam.correction[0, 0])))
+        return {"any": [yaw_deg + turn, yaw_deg + turn + 90], "x": [yaw_deg + turn], "y": [yaw_deg + turn + 90]}[along]
+
+    def pick(self, name: str, spec: dict, found: Found, side_mm: float | None = None) -> dict:
+        """Pick up a recognised object and lift it to travel height."""
+        xy = self.cam.to_robot(found.xy_mm)
+        return self._pick_at(name, spec, xy, self._yaw_options(spec, found.yaw_deg, xy), side_mm)
+
+    def pick_back(self, name: str, spec: dict) -> dict:
+        """Pick up again what was just put down, from the same spot. Uses only the arm's own coordinates, so the camera's accuracy does not matter."""
+        if not self.last_place:
+            raise SkillError("empty", "nothing was put down just now")
+        return self._pick_at(name, spec, np.array(self.last_place["at_mm"]), [self.last_place["yaw_deg"]], None)
+
+    def _pick_at(self, name, spec, xy, yaws, side_mm) -> dict:
+        if self.holding:
+            raise SkillError("holding", f"already holding {self.holding['name']}")
+        side = self.rig["gripper"]["side_clearance_mm"] if side_mm is None else side_mm
+        width, tip = float(spec["grasp"]["width_mm"]), float(spec["grasp"]["tip_mm"])
+        if not self.env.allows_target(*xy):
+            raise SkillError("out_of_reach", f"{name} at ({xy[0]:.0f}, {xy[1]:.0f}) mm is outside the workspace, put it closer")
+        open_local, held_local = grasp_point(width, side), grasp_point(width)
+        options = []
+        for yaw in yaws:
+            try:
+                hover = self._solve(xy, self.travel, open_local, yaw)
+                options.append((abs(hover[4]) + 3 * self.kin.tilt_deg(hover), hover, self._vertical(hover, xy, self.travel, tip, open_local, yaw)))
+            except Unreachable:
+                continue
+        if not options:
+            raise SkillError("out_of_reach", f"{name} at ({xy[0]:.0f}, {xy[1]:.0f}) mm: the gripper cannot take a suitable pose")
+        _, hover, down = min(options, key=lambda o: o[0])
+        shape = spec["shape"]
+        top = shape["size_mm"][2] if "size_mm" in shape else shape.get("height_mm", 0.0)
+
+        self.arm.grip(self.gripper.pct(width + 2 * side))
+        try:
+            self._go(self._hover_path(hover, open_local), tol=ABOVE_DEG)
+        except (SafetyError, Unreachable) as exc:
+            raise SkillError("path", f"no feasible path to above {name}: {exc}") from exc
+        done, height = self._lower(down, top)
+        if done.status == "contact":
+            self._back_up([hover] + down)
+            raise SkillError("blocked", f"touched something {height:.0f} mm above the table while lowering and did not go on. It may be resting on {name}")
+        self.arm.grip(0.0, 0.5)
+        gap = self._gap()
+        tol = self.rig["gripper"]["width_tolerance_mm"]
+        if gap < width - tol:
+            self.arm.grip(self.gripper.pct(width + 2 * side))
+            self._back_up([hover] + down)
+            raise SkillError("missed", f"after closing the finger gap is only {gap:.0f} mm, {name} was missed")
+        side_off = float(np.clip(self._hand_y(xy), -8.0, 8.0))      # sideways offset from where it stopped, made up for when placing
+        self.last_pick = {"joints_deg": self.arm.state()["measured"][:5]}
+        held_local = held_local + [0.0, side_off, 0.0]
+        q = self._ref()[:5]
+        at = self.kin.point(q, held_local)
+        yaw = self.kin.jaw_yaw_deg(q)
+        self._glide(self._vertical(q, at[:2], self.env.heights(q, gap)[1], self.travel, held_local, yaw), LIFT_SPEED)
+        gap = self._gap()
+        if gap < width - tol:
+            self.arm.grip(self.gripper.pct(width + 2 * side))
+            raise SkillError("dropped", f"{name} fell while lifting")
+        self.holding = {"name": name, "width_mm": width, "tip_mm": tip, "side_mm": side, "y_mm": side_off}
+        return {"gap_mm": round(gap, 1), "at_mm": [round(float(v), 1) for v in at[:2]]}
+
+    def place(self, xy_robot, support_mm: float = 0.0, yaw_deg: float | None = None, top_mm: float = 0.0) -> dict:
+        """Put the held object at xy_robot (arm coordinates); support_mm is the height of the surface above the table.
+
+        Let go if something is touched on the way down, but not much higher than top_mm (the plate rim, say): then it was
+        not the support surface.
+        """
+        if not self.holding:
+            raise SkillError("empty", "nothing in the hand")
+        h = self.holding
+        local, tip = grasp_point(h["width_mm"]) + [0.0, h["y_mm"], 0.0], h["tip_mm"] + support_mm + 1.0
+        if not self.env.allows_target(*xy_robot):
+            raise SkillError("out_of_reach", f"the drop point ({xy_robot[0]:.0f}, {xy_robot[1]:.0f}) mm is outside the workspace")
+        bearing = float(np.degrees(np.arctan2(xy_robot[1], xy_robot[0] - PAN_AXIS_X)))
+        try:
+            hover = self._solve(xy_robot, self.travel + support_mm, local, bearing if yaw_deg is None else yaw_deg)
+            yaw = self.kin.jaw_yaw_deg(hover)
+            top = self._solve(xy_robot, self.travel, local, yaw, seed_deg=hover)
+            down = self._vertical(top, xy_robot, self.travel, tip, local, yaw)
+            self._go(self._hover_path(top, local), tol=ABOVE_DEG)
+        except (SafetyError, Unreachable) as exc:
+            raise SkillError("path", f"no feasible path to the drop point: {exc}") from exc
+        if self._gap() < h["width_mm"] - self.rig["gripper"]["width_tolerance_mm"]:
+            self.holding = None
+            raise SkillError("dropped", f"{h['name']} fell on the way")
+        done, height = self._lower(down, h["tip_mm"] + max(top_mm, support_mm))
+        if done.status == "contact" and height > max(tip + 6, h["tip_mm"] + top_mm + 5):
+            self._back_up([top] + down)
+            raise SkillError("blocked", f"touched something {height:.0f} mm above the table while putting down, did not let go")
+        at = self.kin.point(done.measured_deg[:5], local)
+        release_yaw = self.kin.jaw_yaw_deg(done.measured_deg[:5])
+        self.arm.grip(self.gripper.pct(h["width_mm"] + 2 * h["side_mm"]), 0.5)
+        self.holding = None
+        q = self._ref()[:5]
+        self._glide(self._vertical(q, self.kin.point(q, local)[:2], self.env.heights(q, self._gap())[1], self.travel, local, yaw), LIFT_SPEED)
+        self.last_place = {"at_mm": [round(float(v), 2) for v in at[:2]], "joints_deg": done.measured_deg[:5], "yaw_deg": round(release_yaw, 1),
+                           "hand_y_mm": round(h["y_mm"], 2)}
+        return self.last_place
+
+    def touch(self, xy_robot, lean_deg: float = 0.0, floor_mm: float = -30.0) -> np.ndarray:
+        """Close the fingers and touch the table lightly while going down; return the joint readings at the moment of contact.
+        Used to measure the table height and the zeros.
+
+        Not by pressing hard: the base is not fixed and tips up under load. An obstructed finger starts to lag behind the
+        command; stop after a little extra and find in the record when the lag began.
+        The last stretch only turns the shoulder, so the finger comes down on an arc. Straight up and down needs three
+        joints together, one of which always reverses half way, and with real joint friction the lag at a reversal cannot
+        be told from touching the table. floor_mm is the deepest it goes.
+        """
+        if self.holding:
+            raise SkillError("holding", "holding something, cannot touch the table")
+        local = grasp_point(2.0)
+        bearing = float(np.degrees(np.arctan2(xy_robot[1], xy_robot[0] - PAN_AXIS_X)))
+        self.arm.grip(self.rig["gripper"]["closed_pct"])
+        hover = self._solve(xy_robot, self.travel, local, bearing)
+        low = self._solve(xy_robot, 0.0, local, bearing, seed_deg=hover, lean_deg=lean_deg)       # the pose just touching the table
+        shoulder = np.array([0.0, 1.0, 0.0, 0.0, 0.0])
+
+        def tip(q):
+            return self.kin.point(q, (-8.9, 0.0, TIP_Z))[2]
+        turns = np.arange(-40.0, 25.0, 0.25)                    # how high the fingertip is for each shoulder angle
+        heights = np.array([tip(low + t * shoulder) - tip(low) for t in turns])
+        path = [low + t * shoulder for t, h in zip(turns, heights) if floor_mm <= h <= TOUCH_FROM_MM]
+        path = path[::4] + [path[-1]]
+        self._go(self._hover_path(hover, local))
+        self._go([path[0]], 0.6)
+        rise = [tip(low + d) - tip(low - d) for d in np.eye(5) / 2]
+        done = self._go(path[1:], TOUCH_SPEED, 0.0, floor_mm - 3, gentle=True, press=(rise, TOUCH_LAG_MM))
+        self._go([path[0], hover], 0.6, tip_min=floor_mm - 3)
+        log = np.array(done.trace)
+        i = first_contact([tip(q) for q in log[:, :5]], [tip(q) for q in log[:, 5:]])
+        if i is None:
+            raise SkillError("no_contact", f"reached {floor_mm:.0f} mm in the model and still did not feel the table")
+        return log[max(i - 2, 0):i + 3, 5:].mean(0)

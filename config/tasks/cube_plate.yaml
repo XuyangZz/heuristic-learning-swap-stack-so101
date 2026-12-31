@@ -1,0 +1,19 @@
+# Task 1: put the cube into the white plate. The cube may be any colour except that of the mat (green on the authors'
+# desk). Recognition and grasping rely on the sizes below: measure your own cube and plate.
+name: cube_plate       # the sizes below are the authors' 29 mm cube and 140 x 14 mm plate
+measured: false        # set to true once you have filled in YOUR sizes; until then the real arm refuses to run
+instruction: Put the cube into the white plate.
+objects:
+  cube:
+    describe: the small cube, about 3 cm on each side; it can be any colour, also white
+    colour: any                             # any: ignore the colour, go by size and shape. Write red or white to accept only that colour
+    shape: {type: box, size_mm: [29, 29, 29]}
+    grasp: {width_mm: 29, tip_mm: 6}        # width the gripper closes on; fingertip height above the table when grasping
+  plate:
+    describe: the round white paper plate
+    colour: white
+    fill: true
+    min_visible: 0.5                        # the plate is large, so it can be located even when partly hidden
+    shape: {type: cylinder, diameter_mm: 140, bottom_mm: 95, height_mm: 14}   # rim diameter, bottom diameter, rim height
+    support: {height_mm: 2, radius_mm: 35}  # height of the inner bottom above the table; within this distance of the centre counts as in
+goal: {move: cube, onto: plate}

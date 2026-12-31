@@ -1,0 +1,90 @@
+# Settings every rig shares. Lengths in mm, angles in degrees.
+# Frame: arm base, x forward, y left (facing forward), z up.
+#
+# What differs from one rig to the next (serial port, camera devices, calibration file, where the cameras are mounted)
+# does not go here: copy config/rig.example.yaml to config/rig.local.yaml and fill it in. That file is not committed,
+# and whatever it sets overrides the value here.
+#
+# Numbers marked "measured" come from the authors' arm and cameras. They are a reasonable start for any SO-101; the
+# README says which ones are worth measuring again.
+
+cameras:
+  # 1280x720 is assumed by the recognition thresholds. Do not use 640x480: some cameras squeeze the picture to get it.
+  top:
+    width: 1280
+    height: 720
+    fps: 30
+  wrist:
+    width: 1280
+    height: 720
+    fps: 30
+    # The authors' wrist camera: lens, and position and orientation on the gripper (rotation vector from gripper to
+    # camera), measured. The simulator mounts its camera like this. A real arm uses only a hand_eye calibrated for it
+    # (tools/calibrate_wrist.py writes config/wrist_camera.json); without one the tasks rely on the overhead camera and
+    # the arm's own readings.
+    reference_hand_eye: {focal_px: 740, centre_px: [626, 388], distortion: 0.06, at_mm: [8.9, 68.9, -16.8], turn: [-2.656, 0.077, 0.046]}
+    # A small classifier trained on the authors' wrist pictures that notices a tipped flat ring (task 3). Only turn it
+    # on if your camera, gripper and rings look like theirs.
+    turned_classifier: false
+
+arm:
+  rest_deg: [0.0, -101.0, 93.0, 55.0, 0.0]   # folded rest pose: the arm must stand like this by itself with the power off
+  rest_gripper_pct: 20.0
+  plan_margin_deg: 3.0                       # margin from the calibrated limits when planning, leaves room for droop compensation
+  drive_margin_deg: 0.3                      # targets actually sent stay at least this far from the limits
+  ready_radius_mm: 150.0                     # ready pose: gripper vertical, this far from the axis straight ahead
+  roll_range_deg: [-100.0, 100.0]            # wrist rotation range, sparing the wrist camera cable
+  wrist_camera_kg: 0.06                      # weight of the wrist camera and its mount, for the droop compensation; 0 without one
+  zero_guess_deg: [0, 0, 0, 0, 0]            # where tools/find_base.py starts looking for the joint zero errors
+
+motion:
+  control_hz: 50
+  max_speed_deg_s: 40.0       # manual teaching stays below 60 for 95% of the time
+  max_accel_deg_s2: 160.0
+  max_step_deg: 4.0           # the target changes by at most this per control period, the last clamp
+  droop_gain_per_s: 3.0       # gravity droop compensation (the servos are proportional only; stretched out, the elbow sags about 4 degrees)
+  droop_limit_deg: 8.0
+  settle_tol_deg: 0.25
+  settle_timeout_s: 2.5
+  lag_s: 0.12                 # servo following delay, to tell normal lag from hitting something
+  friction_deg: [0.8, 2.0, 1.9, 0.6, 0.5]    # extra degrees each joint needs to slide. Measured from real slot swaps on 2026-12-24: going up and going down to the same pose differ by twice the friction
+  support_deg_per_nm: [0, 4.2, 4.9, 4.5, 0]  # extra degrees needed to hold 1 N·m of weight. From the same records, within 0.3 degrees of the model weight
+  fault_error_deg: 12.0       # error above this for fault_time_s stops at the current position
+  fault_time_s: 0.25
+
+gripper:
+  # gripper reading 0-100. The conversion comes from the model and agrees with "reading 19 holds a cube of about 28 mm" in past data.
+  touch_deg: -44.5            # model angle at reading 0 (the fingers just touch)
+  span_deg: 130.0             # total rotation from reading 0 to 100
+  closed_pct: 3.0             # fully closed the real arm reads 2.4. To just close, go here; pressing towards 0 keeps the servo blocked and alarming
+  max_open_pct: 60.0
+  speed_pct_s: 60.0
+  squeeze_pct: 8.0            # extra closing after gripping, as in manual teaching. About 435 of force (reading, full scale 1000); after 1.7 s the servo enters overload protection and only 100 remains; a lighter grip (4.2, about 230) does the same. When force is needed, see motion.Executor.regrip
+  side_clearance_mm: 8.0      # gap between each finger and the object while going down
+  width_tolerance_mm: 7.0
+
+workspace:
+  radius_mm: [105.0, 300.0]   # horizontal distance of the grasp point from the shoulder axis
+  x_min_mm: 120.0
+  y_mm: [-210.0, 210.0]
+  tip_min_mm: 3.0             # minimum fingertip height above the table
+  tip_max_mm: 170.0
+  travel_mm: 60.0             # fingertip height above the table while moving sideways
+  max_tilt_deg: 12.0          # when a fully vertical grasp is out of reach, tilt at most this much
+
+# Table regions hidden by the arm and cables in the overhead picture while photographing (rest or ready pose). Nothing there is recognised.
+# Measured: where the arm was in 100 of the authors' pictures, plus about 10 mm on every side. It depends on where the
+# camera is; `python tools/calibrate.py check` draws it on your picture.
+arm_shadow_mm: [[0, -75], [150, -75], [165, -35], [214, -35], [214, 30], [165, 35], [160, 130], [0, 130]]
+
+# When the arm swings aside to photograph (fingertips at 60 degrees left or right, 150 mm from the axis), the table really hidden, and the part hidden by the base.
+# Measured from 376 of the authors' photos, plus about 8 mm. Just rotating arm_shadow_mm would be much larger and
+# would treat things next to the base as invisible although the camera sees them.
+aside_shadow_mm:
+  left: [[34, 229], [72, 231], [109, 219], [123, 197], [122, 151], [96, 142], [91, 121], [46, 97], [30, 95]]
+  right: [[28, -110], [60, -111], [128, -84], [164, -129], [183, -155], [183, -192], [146, -209], [108, -226], [27, -251]]
+  base: [[29, 71], [73, 50], [72, -51], [28, -69]]
+
+files:
+  table: config/table.json    # camera and arm calibration result, written by the calibration tools
+  runs: runs

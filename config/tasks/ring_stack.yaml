@@ -1,0 +1,23 @@
+# Task 3: Tower of Hanoi. Put the flat ring and then the tall ring on the post, larger below, smaller on top. Recognition, grasping and stacking rely on these sizes.
+name: ring_stack
+kind: stack
+measured: false        # the sizes below are the authors' parts. Measure YOURS, fill them in, then set true; until then the real arm refuses to run
+instruction: Put both rings on the post, the larger one below and the smaller one on top.
+# the authors' parts, measured with calipers
+peg: {base_mm: 39.5, top_mm: 31, base_height_mm: 15, post_mm: 9, post_height_mm: 40}      # base bottom diameter, base top diameter, base height; post diameter and height (from the top of the base)
+rings:
+  flat: {name: flat ring, describe: the short wide white ring, outer_mm: 35.5, hole_mm: 10, height_mm: 12}
+  tall: {name: tall ring, describe: the tall narrow white cylinder with a hole through it, outer_mm: 27, hole_mm: 10, height_mm: 37}
+order: [flat, tall]    # bottom to top
+
+feel:                  # handling parameters, may need tuning on the real arm
+  reach_mm: 8          # gap between each finger and the ring when reaching for it. Localisation can be a few mm off; too small and a finger lands on the ring
+  side_mm: 5           # how far each finger opens when letting go after putting a ring back on the table
+  tip_mm: {flat: 3, tall: 12}         # fingertip height above the table when gripping a ring. The tall ring is gripped higher so that its centre of mass is between the fingers
+  tilt_deg: 38         # how far the ring is tilted while scooping the post. The steeper, the more height error it tolerates
+  deep_mm: 3.2         # how far the lower rim of the hole goes below the post top while scooping
+  sway_mm: 6           # width of the left-right swing while pulling outwards. The wider, the more sideways error it tolerates
+  waves: 1             # number of swings
+  speed: 0.3           # 1 is the normal speed
+  firm: 2.2            # at most this multiple of joint friction. Lowering has a smaller limit of its own, see LIGHT in stack.py
+  press_mm: 1.0        # while lowering, the ring bottom being this much higher than commanded counts as touching, and it stops at once. Smaller presses more lightly; too small takes a sticking joint for a touch

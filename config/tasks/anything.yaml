@@ -1,0 +1,9 @@
+# Any sentence: pick up anything on the table and put it where you say. Sizes and heights are measured on the spot, so none are listed here.
+kind: anything
+instruction: Put the thing on the left into the plate
+measured: true
+
+feel:                  # handling parameters
+  travel_mm: 92        # fingertip height above the table while moving sideways. Objects are at most 60 mm tall, so even a held one passes over the others
+  side_mm: 6           # how far each finger opens when letting go
+  speed: 0.3           # 1 is the normal speed
