@@ -259,6 +259,14 @@ def look_at_parts(scene: Scene, parts: Parts, expect: tuple[str, ...] | None = N
 
     expect is the rings the hand has just felt going on. Between similar explanations it is preferred; if the photo clearly disagrees, the photo wins.
     """
+    view = _recognise(scene, parts, expect)
+    if view.note or view.peg is None or not view.on:
+        return view
+    from .upright import not_on_after_all                          # not at the top: upright builds on this module
+    return not_on_after_all(scene, parts, view)
+
+
+def _recognise(scene: Scene, parts: Parts, expect) -> PartsView:
     joined = _pieces(scene, parts, JOIN_MM)
     view = _look(scene, parts, expect, *joined)
     if "not found" in view.note:                       # two things may be very close and have merged into one patch. If they can be split, recognise again

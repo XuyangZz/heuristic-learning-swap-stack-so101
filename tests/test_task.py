@@ -349,3 +349,17 @@ def test_a_plate_cut_off_by_the_edge_of_the_picture_still_takes_the_cube(bench, 
 def test_far_to_one_side_the_hand_gets_away_again_after_letting_go(bench, task, monkeypatch):
     """Straight up from where it let go cannot always be planned out there: it goes back the way it came down."""
     _done_into_the_plate(bench, task, monkeypatch, _spot(326, 30), _spot(295, 66), 30)
+
+
+@pytest.mark.parametrize("x, y, yaw", [(58.0, -151.7, 13.4), (103.5, -138.7, -59.0), (96.5, 142.8, -16.0)])
+def test_a_cube_right_beside_the_base_is_taken_the_way_that_keeps_clear_of_it(bench, task, monkeypatch, x, y, yaw):
+    """At 15 cm and up to 83 degrees to the side, closing towards the base brings one finger too near to it. That posture was chosen all the same, then refused, twice, and the run ended (2026-12-31,
+    simulation). The other way round it works."""
+    world, robot = bench
+    monkeypatch.setitem(robot.rig["workspace"], "far_mm", 420.0)
+    monkeypatch.setattr(robot.env, "far", 420.0)
+    world.set_plate(300.0, 170.0 * np.sign(y))
+    world.set_cube(x, y, yaw)
+    spec = task["objects"]["cube"]
+    robot.pick("cube", spec, robot.look().find("cube", spec) or robot.look_aside(-np.sign(y)).find("cube", spec))
+    assert robot.holding and world.body_xy_yaw("cube")[2] > 40

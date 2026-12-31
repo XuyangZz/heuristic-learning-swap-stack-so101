@@ -27,7 +27,7 @@ from scipy.optimize import minimize
 
 from .config import wrist_mount
 from .kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, Unreachable
-from .rings import Parts, PartsView, look_at_parts, merged, not_mat
+from .rings import HOLE, Parts, PartsView, hole_depth, look_at_parts, merged, not_mat
 from .safety import SafetyError, densify
 from .skills import SkillError
 from .stack import ASIDE, START_SWEEP
@@ -38,6 +38,7 @@ CAMERA = 22.0               # rough size of the wrist camera with its mount (hal
 SIDE = 7.0                  # gap on each side of the fingers when going in to pinch, mm
 # when standing something up: how many degrees the hand leans back to pinch, and leans forward at the end. A bare post lies with its top low and the tall ring is slim and tall, so both need more turn
 TILT = {"peg": (-20.0, 46.0), "bare": (-20.0, 50.0), "ring": (-25.0, 48.0), "stack": (-21.0, 50.0)}
+ON_DESK, DOWN_AGAIN = 7.0, 2       # a carried thing is down when it is less than this (mm) above where it should lie; if not, lower it again at most this often
 LOOSE = 3.0                 # when re-pinching at another tilt after setting down, how far each finger opens (mm): enough for the hand to lean back in place, without the part rolling away
 STAND = 200.0               # after standing something up the hand stops this far from the axis; the thing stands about here
 ROLL = (-92.0, 91.0)        # the wrist only turns within this range (degrees). At +90 the wrist camera is on the inner side of the hand, at -90 on the outer side. The cable is long enough both ways (turned on the real arm, 2026-12-27)
@@ -47,6 +48,7 @@ PASS = 10.0                 # swinging a held ring over the post, its bottom sta
 LANE = 56.0                 # standing something up, the hand travels a lane along the arm's direction; other things must be this far from its centre line, mm
 GOOD = 0.7                  # the outline must match at least this much to count as recognised
 CLEARLY = 0.84              # matching this much, it is certainly that thing
+SAME_LOOK = 0.04            # two explanations of a patch that match alike within this cannot be told apart by it
 GAP = 8.0                   # two standing things need at least this gap, edge to edge, mm, to be told apart in a photo
 KEPT, ITER = 5, 40          # for two things touching: how many placements to keep after the rough look, and how many steps to refine each. All 60 heaps recognised in simulation; with fewer it starts getting them wrong
 FINE = 2, 300, 200
@@ -257,6 +259,37 @@ def _best(cam, blob, ways, most: int = 3) -> list[tuple]:
     return out
 
 
+def _alike(cam, blob, what) -> float:
+    return max((f[0] for f in _best(cam, blob, [[what]])), default=0.0)
+
+
+def cannot_tell(scene, parts: Parts, view) -> str | None:
+    """The tall ring, if it is said to be on the post but the post would look the same without it: right below the lens it hides nothing and sticks out nowhere."""
+    name = next((n for n in view.on[::-1] if parts.rings[n].height > 20), None)
+    if name is None or view.peg is None:
+        return None
+    spot = next((xy for (kind, _), xy, _ in view.seen if kind == "peg"), scene.cam.from_robot(view.peg))
+    post = next((b for b in _blobs(scene) if _covers(scene.cam, b, spot)), None)
+    without = tuple(n for n in view.on if n != name)
+    return name if post is not None and _alike(scene.cam, post, Standing(parts, "peg", without)) > _alike(scene.cam, post, Standing(parts, "peg", view.on)) - SAME_LOOK else None
+
+
+def not_on_after_all(scene, parts: Parts, view) -> PartsView:
+    """Where the photo cannot tell whether the tall ring is on the post, it is explained the way that leaves nothing missing. But if that ring lies on its side somewhere, that is where it is:
+    a run that had dropped it was called done (simulation, 2026-12-31). Returns view as it is, or without that ring on the post."""
+    known = [(Standing(parts, "peg", what[0]) if kind == "peg" else Standing(parts, what), xy) for (kind, what), xy, _ in view.seen]
+    tall = next((n for n in view.on[::-1] if parts.rings[n].height > 20), None)
+    if tall is None or max((_alike(scene.cam, b, Lying(parts, tall)) for b in _blobs(scene, known)), default=0.0) < CLEARLY or cannot_tell(scene, parts, view) is None:
+        return view
+    return _without(view, tall, parts)
+
+
+def _without(view, name: str, parts: Parts) -> PartsView:
+    less = tuple(n for n in view.on if n != name)
+    seen = [(("peg", (less, None)), xy, s) if kind == "peg" else ((kind, what), xy, s) for (kind, what), xy, s in view.seen]
+    return PartsView(view.peg, less, view.rings, f"not found: {parts.names[name]}", seen, view.unsure)
+
+
 def fallen(scene, parts: Parts, view) -> list[tuple]:
     """See what has fallen. Returns each thing lying on its side as (Lying, bottom centre, axis direction), in robot coordinates. Things merged into one patch are recognised too.
 
@@ -309,6 +342,8 @@ def fallen(scene, parts: Parts, view) -> list[tuple]:
         mine = {n for w in way for n in (w.name, *w.on)}
         if k in used or mine & names:
             continue
+        if any(w.name in parts.rings and not isinstance(w, Lying) and hole_depth(scene, parts.rings[w.name], tuple(p[:2])) < HOLE for w, p in zip(way, np.reshape(v, (-1, 3)))):
+            continue                                                # standing it would show its hole. Lying on its side towards the lens it has much the same outline
         used, names = used | {k}, names | mine
         for w, part in zip(way, np.reshape(v, (-1, 3))):
             foot, axis = Lying.robot(cam, part)
@@ -575,9 +610,9 @@ class Raiser:
         self.go(self.path(self.robot._ref()[:5], local, now, (now[0], near, now[2] + LIGHTLY, now[3], now[4]), 30), 0.4, pct)       # keep the same lean so the post does not tip with it
         self.let_go(width, local)
 
-    def _grip(self, what: Lying, foot, axis, s: float, others=()) -> tuple:
+    def _grips(self, what: Lying, foot, axis, s: float, others=()) -> list[tuple]:
         """Pinch s from the bottom face. To turn it in the air so its bottom faces the arm and the post top faces away, how far the wrist turns for the pinch. Wrist angles 180 degrees apart pinch the same; take the one it can turn to, preferring the camera outside.
-        A ring is the same at both ends; pick one as the bottom. Returns (where to pinch, wrist turn when pinching, turn afterwards, degrees short of the allowed range)."""
+        A ring is the same at both ends; pick one as the bottom. Returns the ways that work, best first: (where to pinch, wrist turn when pinching, turn afterwards)."""
         ways = []
         for f, e in ((foot, axis), (foot + axis * what.length, -axis))[:1 if what.name == "peg" else 2]:
             at = f + e * s * np.cos(what.dip)
@@ -587,7 +622,22 @@ class Raiser:
                 turn = (a + side + 180.0) % 360.0 - 180.0
                 t = float(np.clip(turn, *ROLL))
                 ways.append((abs(turn - t) + max(0.0, 46.0 - near) + (0.0 if side < 0 else 6.0) + 0.02 * abs(t - side), at, t, side, abs(turn - t)))
-        return min(ways, key=lambda w: w[0])[1:]
+        ways = [w[1:4] for w in sorted(ways, key=lambda w: w[0]) if w[4] <= CLOSE]
+        if not ways:
+            raise SkillError("angle", "the wrist cannot turn to a direction that can pinch it")
+        return ways
+
+    def _pinch_lying(self, what: Lying, ways, high: float) -> tuple:
+        """Pinch it the first way that works, upright or, too far out for that, leaning forward a little. Right beside the base the wrist camera may be in the way of the best one; then with
+        the camera on the other side. Returns (the point on the hand that holds it, wrist turn, turn afterwards)."""
+        failed = None
+        for at, turn, side in ways:
+            for lean, tip in ((0.0, 9.0), (13.0, 6.0)):
+                try:
+                    return self.pinch(at, high, what.width, lean, turn, min(tip, high - LOW - 2.2)), turn, side
+                except (Unreachable, SafetyError) as exc:
+                    failed = failed or exc
+        raise failed
 
     def _visible(self, b: float, places) -> bool:
         """Whether spots at these distances on bearing b are all fully visible with the arm moved aside to one side. places are [(distance from the axis, radius)]. Near the base and off to the left, both sides get hidden."""
@@ -624,16 +674,11 @@ class Raiser:
         """Stand it up in one go: pinch vertically, lift, turn the wrist in the air so the bottom faces the arm, set it on the table; open the fingers a few mm, lean the hand back in place and pinch again, then push out while turning it upright. Returns where it stands [(position, radius)].
         Only leaning forward and back can turn something upright, so pinch leaning back first to get enough turn. slide moves the pinch point up by this many mm."""
         s = (what.hold if what.name == "peg" else 14.0) + slide
-        at, turn, side, short = self._grip(what, foot, axis, s, others)
-        if short > CLOSE:
-            raise SkillError("angle", "the wrist cannot turn to a direction that can pinch it")
-        high, (b, _) = what.radius * np.cos(what.dip) - s * np.sin(what.dip), self.polar(at)
+        ways = self._grips(what, foot, axis, s, others)
+        high, (b, _) = what.radius * np.cos(what.dip) - s * np.sin(what.dip), self.polar(ways[0][0])
         r = 164.0 if what.name == "peg" else 150.0
         lane = self.lane(others, *self._places(what, r + (0.0 if what.name == "peg" else 4.0)), near=b)
-        try:
-            local = self.pinch(at, high, what.width, 0.0, turn, min(9.0, high - LOW - 2.2))
-        except (Unreachable, SafetyError):                                      # too far: leaning forward a little reaches a few cm more
-            local = self.pinch(at, high, what.width, 13.0, turn, min(6.0, high - LOW - 2.2))
+        local, turn, side = self._pinch_lying(what, ways, high)
         self._carry(what, local, side - turn, high, (lane, r), others)
         local = self._lean_back(what, local, high, TILT[self._kind(what)][0])
         self._swing(what, local, s, *TILT[self._kind(what)])
@@ -673,16 +718,11 @@ class Raiser:
         """Backup way, step one: pick the lying thing up, turn the wrist and lay it with its axis along the arm, post top away. to is where (bearing, pinch distance from the axis); if not given, pick a free lane.
         slide moves the pinch along the axis. Returns the spots it now covers [(position, radius)], so photos can keep clear of them."""
         s = what.hold + slide
-        at, turn, side, short = self._grip(what, foot, axis, s)
-        if short > CLOSE:
-            raise SkillError("angle", "the wrist cannot turn to a direction that can pinch it")
+        ways = self._grips(what, foot, axis, s)
         high, r = what.radius * np.cos(what.dip) - s * np.sin(what.dip), 172.0 if what.name == "peg" else 148.0
         room = self._places(what, r)
-        to = to or (self.lane(others, *room, near=self.polar(at)[0]), r if what.name == "peg" else r + s - what.length / 2)          # for the tall ring r means its middle
-        try:
-            local = self.pinch(at, high, what.width, 0.0, turn, min(9.0, high - LOW - 2.2))
-        except (Unreachable, SafetyError):                                      # too far: leaning forward a little reaches a few cm more
-            local = self.pinch(at, high, what.width, 13.0, turn, min(6.0, high - LOW - 2.2))
+        to = to or (self.lane(others, *room, near=self.polar(ways[0][0])[0]), r if what.name == "peg" else r + s - what.length / 2)          # for the tall ring r means its middle
+        local, turn, side = self._pinch_lying(what, ways, high)
         return self._lay(what, local, side - turn, high, to, room[0])
 
     def _carry(self, what: Lying, local, spin: float, high: float, to, others=()) -> None:
@@ -707,6 +747,13 @@ class Raiser:
         self.go(lift, 0.5, pct)
         self.go(way, 0.85, pct)
         self.go(self.path(self.robot._ref()[:5], local, above, (to[0], to[1], high + 0.5, 0.0, spun[4]), 14), 0.4, pct)
+        for _ in range(DOWN_AGAIN):                                             # a stiff joint feels like a touch: it stopped 24 mm up, the fingers opened, and leaning back from there was out of reach
+            now = self.state(local)
+            if now[2] < high + ON_DESK:
+                return
+            self.go(self.path(self.robot._ref()[:5], local, now, (to[0], to[1], high + 0.5, 0.0, now[4]), 14), 0.3, pct, landing=True)
+        if self.state(local)[2] > high + ON_DESK:
+            raise SkillError("blocked", "something keeps it from being set down")
 
     def _lay(self, what: Lying, local, spin: float, high: float, to, places) -> list:
         """Like _carry, but let go after setting down and move away. places are the [(distance from the axis, radius)] covered once down."""
@@ -943,7 +990,7 @@ def _make_room(hand, view) -> tuple | None:
 def _survey(hand, expect=()) -> tuple[PartsView, list, list]:
     """Take photos to see what stands and what has fallen. First move to the side that does not hide expect (where things roughly are, [(position, radius)]); if not all is seen, shoot from elsewhere, three at most, and combine.
     Returns (standing, fallen, places with unrecognised things), fallen as in fallen. Unrecognised things must be avoided too."""
-    view, down, odd, now = None, {}, [], -float(hand.robot._ref()[0])
+    view, down, odd, now, doubted = None, {}, [], -float(hand.robot._ref()[0]), None
     hides = {s: sum(cv2.pointPolygonTest(hand._shadow(*s), (float(p[0]), float(p[1])), True) > -size - 5 for p, size in expect) for s in ASIDE}
     first = min(ASIDE, key=lambda s: (hides[s], abs(s[0] - now)))
     second = min((s for s in ASIDE if s[0] * first[0] < 0), key=lambda s: (hides[s], abs(s[0] - first[0])))
@@ -956,6 +1003,10 @@ def _survey(hand, expect=()) -> tuple[PartsView, list, list]:
         odd += now.unsure + _things(scene)
         view = now if view is None else merged(view, now, hand.parts) or (now if len(now.seen) > len(view.seen) else view)
         lying = {n for w, *_ in down.values() for n in (w.name, *w.on)}
+        if spot == first and not view.note and (doubted := cannot_tell(scene, hand.parts, view)):          # it may lie where the arm hides it: look from the other side before believing that all is well
+            continue
+        if doubted in lying:
+            view = _without(view, doubted, hand.parts)
         if not view.note or {"peg", *hand.parts.order} <= lying | {*view.rings, *view.on} | ({"peg"} if view.peg is not None else set()):
             break
     standing = {*view.rings, *view.on} | ({"peg"} if view.peg is not None else set())

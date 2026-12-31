@@ -1187,6 +1187,40 @@ def test_the_simulator_counts_a_ring_that_is_on_whichever_way_up(rings_bench):
         assert world.stacked() == ["flat"], wrong
 
 
+@pytest.mark.parametrize("peg, foot, axis", [((258.0, -28.0), (190.0, 116.0), (0.3, 0.95)), ((315.0, -10.0), (180.0, -90.0), (-0.9, 0.44)), ((250.0, 90.0), (230.0, -60.0), (0.5, -0.87))])
+def test_a_ring_lying_on_the_table_is_not_on_the_post(rings_bench, peg, foot, axis):
+    """Right below the lens the post looks the same with the flat ring alone and with both on it, and the photo was explained the way that leaves nothing missing: with the tall ring lying on its side
+    beside it, 172 of 446 photos said both were on, and a run that had dropped it was called done (2026-12-31, simulation)."""
+    world, robot, hand = rings_bench(spots={"peg": peg, "flat": peg, "tall": (560.0, -80.0)}, on=("flat",))
+    look = lambda: look_at_parts(Scene(world.frame()[0], robot.cam, robot.rig, shadow=False), hand.parts)
+    _lay_down(world, robot, "tall", foot, np.array(axis) / np.hypot(*axis))
+    view = look()
+    assert view.on == ("flat",) and "tall ring" in view.note and np.hypot(*(view.peg - robot.cam.to_robot(peg))) < 6, view
+    world.lay(peg=peg, flat="peg", tall="peg")
+    assert look().on == ("flat", "tall") and not look().note
+
+
+def test_a_carried_ring_that_stops_in_the_air_is_set_down_after_all(rings_bench, monkeypatch):
+    """A stiff joint feels like a touch: carried to where it was to be stood up, the ring stopped 24 mm above the desk, the fingers opened, and leaning back from up there was out of reach. With
+    joints like the real ones that ended every second rescue (2026-12-31, simulation)."""
+    world, robot, hand = rings_bench(spots={"peg": (560.0, 0.0), "flat": (560.0, 80.0), "tall": (560.0, -80.0)}, **LOOSE, grip_torque=0.35)
+    what, raiser = _lay_down(world, robot, "tall", (250.0, -20.0), np.array((-0.17, -0.985))), Raiser(hand)
+    go, high = raiser.go, []
+
+    def stops_half_way(path, speed, pct, *a, **k):
+        if speed == 0.4 and len(path) == 14 and not high:
+            done = go(path[:4], speed, pct, *a, **k)
+            high.append(raiser.state(raiser.pinched[1])[2])
+            return done
+        return go(path, speed, pct, *a, **k)
+    monkeypatch.setattr(raiser, "go", stops_half_way)
+    seen = what.find(hand.snap(hand.aside()))
+    raiser.stand(what, seen[0], seen[1])
+    robot.arm.idle(0.5)
+    lean = world.where("tall")[3]
+    assert high and high[0] > 35 and min(lean, 180 - lean) < 3, (high, world.where("tall"))
+
+
 @pytest.mark.parametrize("helps", [True, False])
 def test_a_run_puts_a_fallen_ring_right_before_it_asks_a_person(rings_bench, monkeypatch, helps):
     """A tall ring that slips off on its way onto the post lies on its side. One run used to end there and ask for help; the unattended rounds had long been standing it up again by themselves."""

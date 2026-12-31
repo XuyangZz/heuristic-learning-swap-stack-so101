@@ -460,9 +460,11 @@ class Robot:
             for yaw in yaws:
                 try:
                     hover = self._solve(xy, self.travel, local, yaw)
-                    options.append((abs(hover[4]) + 3 * self.kin.tilt_deg(hover), hover, self._vertical(hover, xy, self.travel, height, local, yaw), height, 0.0, 0.0))
-                except Unreachable:
+                    down = self._vertical(hover, xy, self.travel, height, local, yaw)
+                    self.env.check(densify(np.vstack([hover, *down])), gap)                  # right beside the base, closing towards it, one finger comes too near: then the other way round
+                except (Unreachable, SafetyError):
                     continue
+                options.append((abs(hover[4]) + 3 * self.kin.tilt_deg(hover), hover, down, height, 0.0, 0.0))
         else:
             b = float(np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)))
             skew = lambda y: float(_wrap(y - b - 90.0, 180.0))
