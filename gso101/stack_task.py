@@ -27,6 +27,7 @@ from .task import Runner
 from .vision import Scene
 
 FETCHES = 6             # bring things nearer at most this many times in one run
+MESS = 2                # put right what fell over or rolled away at most this many times in one run, then ask a person
 NEAR_PX = 28.0          # the model's point counts as right within this many pixels of the position found locally (original photo pixels; a ring is about 45 wide)
 
 
@@ -148,7 +149,7 @@ class StackRunner(Runner):
         self.hand = Stacker(robot, task, say=lambda text: self.say("  " + text))
         self.ahead = None               # what comes next, known without another photo, see _next_view
         self.ends = True                # nothing follows the last ring: fold straight away and check from there. The unattended rounds go on taking the rings off, so they turn this off
-        self.fetches = 0
+        self.fetches = self.messes = 0
         self.parts, self.hand.keep = self.hand.parts, self._keep
         if self.folder:
             self.hand.journal = self.folder / "downs.jsonl"
@@ -188,6 +189,8 @@ class StackRunner(Runner):
         far = [] if told or view.note or self.fetches >= FETCHES else self.hand.out_of_reach(view)
         if far:
             return self._fetch(view, far, picture)
+        if view.note and self.ends and self.messes < MESS and self._put_right(view, picture):
+            return "continue"
         try:
             d = self.brain.decide(photo, scene, view, self.parts, self.task, self.history)
         except BrainError as exc:
@@ -235,6 +238,20 @@ class StackRunner(Runner):
         if self.robot.holding or sum(not h["ok"] for h in self.history) >= MOST:
             return "stopped"
         return status
+
+    def _put_right(self, view: PartsView, picture) -> bool:
+        """A ring lies on its side or is not found: before asking a person do what the unattended rounds do (cycles.py; there they do it themselves): put down what is in the hand, stand up
+        what fell, bring back what rolled away. In simulation a tall ring that slips off on its way onto the post ended one run in twenty (2026-12-31)."""
+        from .cycles import recover
+        self.say(f"something is not as it should be ({view.note})")
+        if self.confirm and not self.confirm("stand up what has fallen over and bring back what rolled away. There must be nothing else within 23 cm straight ahead of the arm"):
+            return False
+        self.messes += 1
+        steps = []
+        ok = recover(self.hand, self.say, steps)
+        self._record("put_right", picture, {"why": view.note, "ok": ok, "steps": steps})
+        self.say("  put right" + (f": {', '.join(steps)}" if steps else "") if ok else "  could not put it right")
+        return ok
 
     def _fetch(self, view: PartsView, far: list, picture) -> str:
         """Something stands too far for stacking: bring it nearer first. Returns continue, or stopped if that is not possible."""

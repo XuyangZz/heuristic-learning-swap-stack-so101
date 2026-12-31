@@ -53,6 +53,23 @@ def test_keeps_what_was_filmed_when_the_service_dies(tmp_path):
     assert counts and all(lasts(tmp_path / f"{n}.mp4") > 0.4 for n in counts)
 
 
+@pytest.mark.parametrize("back", [True, False])
+def test_the_film_goes_on_when_a_camera_drops_out(tmp_path, capsys, back):
+    """2026-12-31, real arm: the wrist camera's USB link broke for a second; the service opened it again, but its film had ended there, 5 minutes short of the other."""
+    class Drops(Cameras):
+        def jpeg(self, name):
+            away = 0.6 < time.monotonic() - begin and (not back or time.monotonic() - begin < 1.4)
+            if name == "wrist" and away:
+                raise RuntimeError("camera not found")
+            return super().jpeg(name)
+    stop, begin = threading.Event(), time.monotonic()
+    threading.Timer(2.5, stop.set).start()
+    film.record(Drops, tmp_path, lambda: not stop.is_set(), lambda _: None)
+    said = capsys.readouterr().out
+    assert abs(lasts(tmp_path / "wrist.mp4") - lasts(tmp_path / "top.mp4")) < 0.7 and lasts(tmp_path / "wrist.mp4") > 1.8
+    assert said.count("dropped while recording") == 1 and ("was gone from" in said) == back and ("did not come back" in said) != back
+
+
 @pytest.mark.parametrize("child, says", [("print('recording started (cameras: top)', flush=True); import time; time.sleep(30)", "recording started"), ("raise SystemExit('the arm service is not running')", "the task goes on")])
 def test_the_job_goes_on_with_or_without_a_film(tmp_path, monkeypatch, capsys, child, says):
     """Recording runs in another process. Neither failing to start nor stopping may hold up the task."""

@@ -650,7 +650,8 @@ What to know:
 - Task 1 picks up and puts down out there. Tasks 2 and 3 first bring nearer what stands too far, then work as usual: the
   slot box is towed by the bar standing in it, the post by its rod, the rings are picked up and set down. They stay near
   afterwards. `anything` keeps to the upright range.
-- The slot box may be turned by any angle. If it lies crosswise far out, the fingertips first push one end of it to turn it.
+- The slot box may be turned by any angle. If it lies crosswise far out, the fingertips first push one end of it to turn it; beyond
+  35 cm the hand first takes it by its two ends and carries it in, because pushing moves it out of reach.
   Towing slides the box, the bar and the post along the desk at 3 to 4 cm/s: the way in must be free, and the mat flat.
 - What the calibration brings, in 9 simulated rigs with the photo stretched by 3 to 4 %, as `aim` had left it on the authors' desk: photo
   and arm 5 to 8 mm apart beyond 33 cm before, 1 to 3 mm after. In 45 layouts of task 1 the cube landed 4.5 mm from the

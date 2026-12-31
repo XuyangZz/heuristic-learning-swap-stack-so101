@@ -21,6 +21,7 @@ from .config import ROOT
 
 FPS = 30
 CAMERAS = {"top": "top", "wrist": "wrist"}
+RETRY_S = 0.5                    # a camera that dropped out: ask for it again this often
 
 
 def _ffmpeg(*args, **kw):
@@ -29,18 +30,33 @@ def _ffmpeg(*args, **kw):
 
 def _save(arm, name: str, path: Path, start: float, going) -> int:
     """Record one camera and return the number of pictures. Exactly 30 per second, repeating the last one when late, so
-    playback runs at real speed."""
+    playback runs at real speed. A camera that drops out (its USB plug was pulled for a moment, say) is opened again by the
+    service; until then the film shows its last picture, so both films stay equally long."""
     rough, done = path.with_suffix(".mkv"), 0           # an mkv cut off half way still plays; at the end it becomes an mp4 that plays everywhere
     p = _ffmpeg("-f", "image2pipe", "-c:v", "mjpeg", "-framerate", FPS, "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", 18, "-pix_fmt", "yuv420p", rough, stdin=subprocess.PIPE)
+    image, gone, seconds = None, None, lambda: time.monotonic() - start
     try:
         while going():
-            image = arm.jpeg(name)[0]
-            due = int((time.monotonic() - start) * FPS) + 1
+            try:
+                image = arm.jpeg(name)[0]
+                if gone is not None:
+                    print(f"the {CAMERAS[name]} camera was gone from {gone:.0f} s to {seconds():.0f} s; in between the film shows its last picture", flush=True)
+                    gone = None
+            except RuntimeError as exc:                 # the camera, not the service
+                if gone is None:
+                    gone = seconds()
+                    print(f"the {CAMERAS[name]} camera dropped while recording: {exc}", flush=True)
+                time.sleep(RETRY_S)
+            if image is None:
+                continue
+            due = int(seconds() * FPS) + 1
             p.stdin.write(image * (due - done))
             done = due
             time.sleep(max(0.0, start + done / FPS - time.monotonic()))
-    except (OSError, EOFError, RuntimeError) as exc:    # the service stopped or the camera dropped: keep what was recorded
-        print(f"the {CAMERAS[name]} camera dropped while recording: {exc}", flush=True)
+    except (OSError, EOFError) as exc:                  # the service stopped: keep what was recorded
+        print(f"the recording of the {CAMERAS[name]} camera ends at {seconds():.0f} s: {exc}", flush=True)
+    if gone is not None:
+        print(f"the {CAMERAS[name]} camera did not come back; from {gone:.0f} s on the film shows its last picture", flush=True)
     p.stdin.close()
     p.wait()
     if done and _ffmpeg("-i", rough, "-c", "copy", "-movflags", "+faststart", path).wait() == 0:

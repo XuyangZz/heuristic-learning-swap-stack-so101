@@ -108,10 +108,15 @@ class RingWorld(SimWorld):
         x, y, z, tilt = self.where("peg")
         if abs(z) > 1.5 or tilt > 3:
             return []
-        out, level = [], self.parts.base_height
-        for name in sorted(self.parts.rings, key=lambda n: self.where(n)[2]):
+        def lies(name):                                 # where its lower face is. Both ends of a ring are the same: one that fell over and was stood up again may be upside down
             rx, ry, rz, lean = self.where(name)
-            if np.hypot(rx - x, ry - y) < 2 and abs(rz - level) < 1.5 and lean < 7:             # in simulation the flat ring sometimes rests five degrees off; the next ring presses it level
+            return (rx, ry, rz, lean) if lean < 90 else (rx, ry, rz - self.parts.rings[name].height, 180.0 - lean)
+
+        out, level, spare = [], self.parts.base_height, 1.5
+        for name in sorted(self.parts.rings, key=lambda n: lies(n)[2]):
+            rx, ry, rz, lean = lies(name)
+            if np.hypot(rx - x, ry - y) < 2 and -1.5 < rz - level < spare and lean < 7:         # in simulation the flat ring sometimes rests five degrees off
                 out.append(name)
                 level += self.parts.rings[name].height
+                spare += self.parts.rings[name].outer / 2 * np.sin(np.radians(lean))            # and then the next one sits that much higher on its raised side; to look at they are both on
         return out

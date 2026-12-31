@@ -1169,6 +1169,40 @@ def test_stands_a_fallen_part_up_again(rings_bench, name, foot, axis, on):
     assert name != "peg" or world.stacked() == list(on)
 
 
+def test_the_simulator_counts_a_ring_that_is_on_whichever_way_up(rings_bench):
+    """2026-12-31: two runs were called wrongly done although both rings were on the post: the tall one upside down, which cannot be told from upright; the flat one 5 degrees askew, the
+    tall one 2 mm higher on it. A ring that hangs on the top of the post, or lies beside it, still does not count."""
+    world, robot, hand = rings_bench(on=("flat", "tall"))
+    parts, (x, y) = world.parts, world.where("peg")[:2]
+    level = parts.base_height + parts.rings["flat"].height
+    said, plain = {}, world.where
+    world.where = lambda name: said.get(name) or plain(name)
+    assert world.stacked() == ["flat", "tall"]
+    said["tall"] = (x, y, level + parts.rings["tall"].height, 180.0)
+    assert world.stacked() == ["flat", "tall"]
+    said.update(flat=(x, y, parts.base_height + 0.3, 5.4), tall=(x, y, level + 1.9, 2.6))
+    assert world.stacked() == ["flat", "tall"]
+    for wrong in ((x, y, level + 9.0, 3.0), (x + 40.0, y, 0.0, 0.0), (x, y, level + 1.9, 12.0)):
+        said["tall"] = wrong
+        assert world.stacked() == ["flat"], wrong
+
+
+@pytest.mark.parametrize("helps", [True, False])
+def test_a_run_puts_a_fallen_ring_right_before_it_asks_a_person(rings_bench, monkeypatch, helps):
+    """A tall ring that slips off on its way onto the post lies on its side. One run used to end there and ask for help; the unattended rounds had long been standing it up again by themselves."""
+    from gso101 import cycles
+    from gso101.stack_task import LocalStackBrain, StackRunner
+    world, robot, hand = rings_bench(spots={"peg": (212.0, 80.0), "flat": (212.0, 80.0), "tall": (560.0, -80.0)}, on=("flat",), **LOOSE, grip_torque=0.35)
+    _lay_down(world, robot, "tall", (240.0, -20.0), np.array([-0.17, -0.985]))
+    said = []
+    if not helps:
+        monkeypatch.setattr(cycles, "recover", lambda *a: False)
+    run = StackRunner(robot, LocalStackBrain(), hand.task, None, None, said.append)
+    status = run.run(8)
+    assert (status, world.stacked()) == (("done", ["flat", "tall"]) if helps else ("stopped", ["flat"])), said
+    assert any("put right" in line for line in said) == helps and run.messes == (1 if helps else 1), said
+
+
 @pytest.mark.parametrize("photo, spot, want", [
     ("both", (60.0, 150.0), {"peg": ((227, 72), (-0.56, 0.83)), "tall": ((245, 54),)}),
     ("apart", (-60.0, 150.0), {"peg": ((224, 70), (-0.45, 0.89)), "tall": ((266, -59),)})])
