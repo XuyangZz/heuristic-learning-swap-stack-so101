@@ -640,8 +640,8 @@ What to know:
 
 - Past about 28 cm the hand leans, and keeps a similar lean while carrying, so that things are put down level. The
   fingers close as nearly straight across the arm as they can. A turned cube is taken along one of its faces; where the
-  wrist cannot turn that far, straight across, and the pads square it (at the very end of the reach, about 40° off, that
-  sometimes fails: it is noticed, and the cube is taken again).
+  wrist cannot turn that far, straight across, and the pads square it. If the finger gap shows that the cube is still held askew,
+  they open and close again.
 - Task 1 only: if the lean for picking up far out does not match the one for putting down near (or the other way
   round), the cube is let go tilted and settles flat in the plate. What the folded arm hides is looked at again with the
   arm out to one side.

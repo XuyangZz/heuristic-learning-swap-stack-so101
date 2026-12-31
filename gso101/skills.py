@@ -37,6 +37,7 @@ TOUCH_FROM_MM = 45.0                        # lower slowly from this high. Frict
 FAR_TOUCH = 62.0, 7.0, 35.0                 # touching far out: from this high (mm); the shoulder may be this far behind (deg) before it breaks loose; the command goes this much
                                             # deeper (mm), because it stays 3-4 degrees behind, which is 25 mm at the fingertip. The force behind it is as small as near the arm
 LEANS = (0.0, 15.0, 30.0, 45.0, 60.0, 70.0)  # degrees the hand may lean outwards to reach farther, tried in this order (only with workspace.far_mm set)
+SQUARING = 3                # how often the fingers close again on a cube they hold askew
 LEAN_STEP = 30.0                            # putting down may lean this much more or less than picking up did: let go just above the table, the thing settles flat
 ACROSS = 45.0                               # leaning, fingers closing off straight across the arm end up one higher than the other: up to this far off, the grip is
                                             # taken higher so that the lower tip clears the table (a box has a face within 45 degrees, a round thing needs none)
@@ -565,6 +566,12 @@ class Robot:
             self.arm.grip(self.gripper.pct(width + 2 * side))
             self._back_up([hover] + down)
             raise SkillError("missed", f"after closing the finger gap is only {gap:.0f} mm, {name} was missed")
+        for _ in range(SQUARING):                               # every time the flat pads close on a turned cube they turn it a little squarer
+            if not lean or round_ or gap <= width + tol:
+                break
+            self.arm.grip(self.gripper.pct(width + 2 * side))
+            self.arm.grip(0.0, 0.5)
+            gap = self._gap()
         if lean and not round_ and gap > width + tol:
             self.arm.grip(self.gripper.pct(width + 2 * side))
             self._back_up([hover] + down)

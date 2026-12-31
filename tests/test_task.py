@@ -293,8 +293,7 @@ def test_a_far_cube_goes_into_a_near_plate(bench, task, monkeypatch):
     _done_into_the_plate(bench, task, monkeypatch, _spot(395, 5), _spot(152, -56), 37)
 
 
-@pytest.mark.parametrize("off", [pytest.param(-40, marks=pytest.mark.xfail(reason="far out and about 40 degrees off, the pads do not always square it")), 0, 25, 44],
-                         ids=lambda v: f"{v} degrees off straight")
+@pytest.mark.parametrize("off", [-40, 0, 25, 44], ids=lambda v: f"{v} degrees off straight")
 def test_a_far_cube_is_taken_however_it_is_turned(bench, task, monkeypatch, off):
     """Far out the wrist cannot turn to every face of the cube: the fingers come in as close to one as they can and square it."""
     _done_into_the_plate(bench, task, monkeypatch, _spot(385, 51), _spot(230, -50), (51 + 90 + off) % 90)
