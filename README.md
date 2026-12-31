@@ -1,4 +1,7 @@
-# gemini-so101
+# heuristic-learning-swap-stack-so101
+
+Slot swapping, ring stacking and pick-and-place on an SO-101 arm, done by **heuristic learning**: coding agents write
+the code and repair it from feedback.
 
 Tell an SO-101 arm what to do. **Gemini Robotics-ER looks at the picture and decides; local code measures, moves and
 keeps it safe.** No training data and no policy to train.
@@ -76,8 +79,8 @@ You need [uv](https://docs.astral.sh/uv/). On Linux the simulator renders with E
 real arm needs Linux.
 
 ```bash
-git clone <the URL of this repository> gemini-so101
-cd gemini-so101
+git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git
+cd heuristic-learning-swap-stack-so101
 uv sync
 uv run python -m sim.watch          # then open http://localhost:8765
 ```
@@ -167,7 +170,7 @@ sudo apt install ffmpeg v4l-utils psmisc
 ```
 
 ```bash
-git clone <the URL of this repository> gemini-so101 && cd gemini-so101 && uv sync
+git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git && cd heuristic-learning-swap-stack-so101 && uv sync
 ```
 
 The offline tests run entirely in simulation (optional). Each process grows to 3–4 GB, so use a smaller `-n`, or run

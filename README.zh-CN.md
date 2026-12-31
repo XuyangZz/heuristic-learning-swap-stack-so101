@@ -1,4 +1,6 @@
-# gemini-so101
+# heuristic-learning-swap-stack-so101
+
+用**启发式学习**让 SO-101 机械臂完成换槽、套环和抓放：编程 agent 写代码，再根据反馈一轮轮改。
 
 用一句话指挥 SO-101 机械臂。**Gemini Robotics-ER 看图做决定，本地代码负责测量、运动和安全。** 不需要训练数据，也不训练策略。
 
@@ -62,8 +64,8 @@
 需要 [uv](https://docs.astral.sh/uv/)。Linux 上仿真用 EGL 渲染；没有显卡就设 `MUJOCO_GL=osmesa`（要先装 OSMesa）。macOS 上也能跑仿真（有一个识别测试结果不同）；真机需要 Linux。
 
 ```bash
-git clone <本仓库地址> gemini-so101
-cd gemini-so101
+git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git
+cd heuristic-learning-swap-stack-so101
 uv sync
 uv run python -m sim.watch          # 然后打开 http://localhost:8765
 ```
@@ -148,7 +150,7 @@ sudo apt install ffmpeg v4l-utils psmisc
 ```
 
 ```bash
-git clone <本仓库地址> gemini-so101 && cd gemini-so101 && uv sync
+git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git && cd heuristic-learning-swap-stack-so101 && uv sync
 ```
 
 离线测试全部跑在仿真里（可选）。每个进程会涨到 3–4 GB，机器小就把 `-n` 调低，或者一次只跑一个文件：
