@@ -622,27 +622,15 @@ def desk(plan: dict, photo: str | None = None) -> tuple[Robot, np.ndarray]:
         if image is None or image.shape[:2] != (h, w):
             raise SystemExit(f"{photo} is not a picture of {w}x{h} pixels")
         return robot, image
-    if real:
-        from tools.calibrate import Frames
-        try:
-            frames = Frames(robot.rig)
-            try:
-                return robot, frames.get()
-            finally:
-                frames.close()
-        except (Exception, SystemExit) as exc:                             # a picture is never worth losing the plan for
-            print(f"note: no photo from the overhead camera ({exc}), drawn on a plain desk; `show` makes the picture again")
-    elif not camera:
-        from sim.world import SimWorld
-        world = SimWorld(cube=(900, 0, 20), plate=(900, -300))             # both out of sight
-        try:
-            return robot, world.frame("top")[0]
-        finally:
-            world.close()
-    image = np.full((h, w, 3), (104, 116, 62), np.uint8)
-    shadow = [robot.cam.from_robot(p) for p in robot.rig["arm_shadow_mm"]]
-    cv2.fillPoly(image, [np.round(robot.cam.project([[*p, 0.0] for p in shadow])).astype(np.int32)], (170, 170, 170), cv2.LINE_AA)
-    return robot, image
+    if real or camera:
+        from tools.calibrate import desk_photo
+        return robot, desk_photo(robot.rig, robot.cam, take=real)
+    from sim.world import SimWorld
+    world = SimWorld(cube=(900, 0, 20), plate=(900, -300))                 # both out of sight
+    try:
+        return robot, world.frame("top")[0]
+    finally:
+        world.close()
 
 
 def draw_all(folder: Path, plan: dict, photo: str | None = None) -> Path:

@@ -73,12 +73,8 @@ def main():
         if img is None or (img.shape[1], img.shape[0]) != cam.size:
             raise SystemExit(f"{a.photo} is not a picture of {cam.size[0]}x{cam.size[1]} pixels")
     else:
-        from tools.calibrate import Frames
-        frames = Frames(rig)
-        try:
-            img = frames.get()
-        finally:
-            frames.close()
+        from tools.calibrate import desk_photo
+        img = desk_photo(rig, cam)
     out = ROOT / rig["files"]["runs"] / f"{datetime.now():%Y%m%d_%H%M%S}_range.jpg"
     out.parent.mkdir(exist_ok=True)
     cv2.imwrite(str(out), reach.draw(img, cam, reach.survey(cam, rig, float(turns[1])), max(float(rig["workspace"].get("far_mm") or 0.0) - 10.0, reach.UPRIGHT)))

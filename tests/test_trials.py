@@ -109,7 +109,7 @@ def test_a_slot_that_cannot_be_told_from_afar_does_not_hold_up_the_trial():
 @pytest.mark.parametrize("name", list(trials.CRITERIA))
 def test_all_layouts_in_one_picture(leaning, name, tmp_path, monkeypatch):
     task, grey = load_yaml(f"config/tasks/{name}.yaml"), np.full((720, 1280, 3), 90, np.uint8)
-    for robot in (leaning, trials.planning_robot(sim=True)[0]):
+    for robot in (leaning, *([trials.planning_robot(sim=True)[0]] if name == "cube_plate" else [])):         # without the farther reach there are no pieces to show
         layouts = trials.draw_layouts(name, 5, 3, robot, task)
         drawn = trials.overview(robot, name, task, layouts, grey)
         assert (grey == 90).all() and drawn.shape == grey.shape
@@ -124,6 +124,20 @@ def test_all_layouts_in_one_picture(leaning, name, tmp_path, monkeypatch):
     robot, image = trials.desk(plan)
     assert abs(robot.cam.centre[2] - 557) < 2 and image.shape == (720, 1280, 3)
     assert trials.draw_all(tmp_path, plan).stat().st_size > 20000
+
+
+def test_without_a_camera_the_desk_is_drawn_plain(leaning, monkeypatch, capsys):
+    from gso101.real import HardwareProblem
+    from tools import calibrate
+
+    def busy(rig):
+        raise HardwareProblem("the top camera is in use by process [1]")
+
+    monkeypatch.setattr(calibrate, "Frames", busy)
+    image = calibrate.desk_photo(leaning.rig, leaning.cam)
+    assert image.shape == (720, 1280, 3) and "in use" in capsys.readouterr().out
+    u, v = np.round(leaning.cam.project([[*leaning.cam.from_robot((120.0, 0.0)), 0.0]])[0]).astype(int)
+    assert (image[v, u] == 170).all() and image[50, 50].tolist() == [104, 116, 62], "the folded arm grey, the mat green"
 
 
 def test_plan_draws_its_picture(tmp_path, monkeypatch, capsys):

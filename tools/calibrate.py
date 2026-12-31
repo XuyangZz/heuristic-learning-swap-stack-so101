@@ -49,6 +49,23 @@ class Frames:
         self.arm.close() if self.arm else self.cam.close()
 
 
+def desk_photo(rig, cam, take: bool = True) -> np.ndarray:
+    """The desk as the overhead camera sees it now, to draw on. If there is no camera to be had (or take is False), a plain green one, grey where the folded arm is."""
+    if take:
+        try:
+            frames = Frames(rig)
+            try:
+                return frames.get()
+            finally:
+                frames.close()
+        except (Exception, SystemExit) as exc:
+            print(f"note: no photo from the overhead camera ({exc}), so this is drawn on a plain desk. --photo x.jpg draws on a picture you have")
+    image = np.full((cam.size[1], cam.size[0], 3), (104, 116, 62), np.uint8)
+    arm = cam.project([[*cam.from_robot(p), 0.0] for p in rig["arm_shadow_mm"]])
+    cv2.fillPoly(image, [np.round(arm).astype(np.int32)], (170, 170, 170), cv2.LINE_AA)
+    return image
+
+
 def save_camera(rig, cam, zero_deg=(0, 0, 0, 0, 0)):
     """Save the camera pose, optionally with a first guess of the joint zero errors. The old calibration is renamed, not overwritten."""
     path = ROOT / rig["files"]["table"]
