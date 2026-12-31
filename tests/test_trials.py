@@ -74,7 +74,9 @@ def test_box_layouts_suit_the_real_arm():
     for lay in trials.draw_layouts("slot_swap", 8, 2, robot, task):
         (x, y), yaw, bar = lay["box"], lay["yaw"], lay["bar"]
         assert trials.in_view_from_rest(hand, x, y, yaw, bar)
-        hand.plan(BoxView(None, np.array([x, y]), yaw, yaw, bar), other(bar))          # raises if the arm cannot
+        for dx, dy, turn in ((0, 0, 0), (12, 0, 0), (0, -12, 0), (0, 0, 10), (0, 0, -10)):        # put a little off, still fine
+            at = np.array([x + dx, y + dy])
+            hand.plan(BoxView(None, at, yaw + turn, yaw + turn, bar), other(bar))          # raises if the arm cannot
 
 
 def test_a_box_trial_in_simulation_starts_from_the_folded_arm(tmp_path):
