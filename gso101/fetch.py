@@ -47,6 +47,7 @@ class Handle:
     top: float                  # how high it reaches, mm over the desk
     up: float                   # lift it this much while towing, mm
     shift: float = 0.0          # aim this much farther out than its middle, mm: after a miss, somewhere else on purpose
+    hold: float = np.inf        # hold it by the part below this height, mm: a wide side need not be held in the middle, which leaning far would mean aiming 2 cm farther out
 
 
 @dataclass
@@ -139,7 +140,7 @@ class Tow:
         local, held = grasp_point(handle.width, handle.room), grasp_point(handle.width)
         for lean in LEANS:
             height = min(max(handle.low + 1.0 + PAD_MM * np.sin(np.radians(lean)), 4.0), handle.top - 3.0)             # the lower edge of the slanting finger pads just clears what is below
-            start = r + handle.shift + (handle.top - height) / 2 * np.tan(np.radians(lean)), b                       # the slanting pads cross the middle of what sticks out, not its top edge
+            start = r + handle.shift + (min(handle.top, handle.hold) - height) / 2 * np.tan(np.radians(lean)), b                       # the slanting pads cross the middle of what sticks out, not its top edge
             spot = at(*start)
             try:
                 hover, down = self.descent(spot, height, lean, local, b, handle.width + 2 * handle.room)
@@ -282,6 +283,10 @@ INSIDE, BEFORE, TIP_UP = (12.0, 8.0, 5.0), 8.0, 10.0         # turning it: the t
                                 # and stay this far above the desk, mm: low enough for the box not to tip, high enough not to scrape along the desk far out
 LEVER, LEFT = 42.0, 30.0        # that end moves about LEVER mm per radian. Stop when about LEFT degrees remain
 VERY_FAR, ENOUGH = 370.0, 50.0  # the push moves the box a cm or two farther out. Beyond VERY_FAR mm stop when about ENOUGH degrees remain, or it ends up out of reach
+HAUL_FROM, HAUL_TO = 355.0, 300.0       # mm: lying crosswise farther out than this, the box is first carried in to there
+HOLD_LOW = 13.0                 # mm: held by its lower part
+HAUL_UP = 4.0                   # mm: carry it this high. So wide open the fingers are not parallel, they hold the box by its upper edges; sliding it like that it rears up, hanging it is steady
+BOX_ROOM, BOX_FITS = 9.0, 9.0   # mm: how far each finger stays from the ends of the box while going down; the gap after closing is the box's length within this
 SWIVELS, NUDGE = 3, 45.0        # turn it at most this many times in a row. If the fingers do not reach that, tow it by the ends after all, but only this many mm
 
 
@@ -332,6 +337,12 @@ class BoxFetch(Tow):
         if r > INWARDS and turn > ACROSS + (8.0 if self.swivels else 0.0):               # turned once already, a bit more will do: every push also moves it farther out
             nudge = True
             try:
+                if polar(box)[0] > HAUL_FROM:
+                    return self.haul(view)
+            except SkillError as exc:
+                if exc.code not in ("out_of_reach", "crowded", "missed", "blocked"):
+                    raise
+            try:
                 if self.swivels < SWIVELS:
                     return self.swivel(view)
             except SkillError as exc:
@@ -360,6 +371,20 @@ class BoxFetch(Tow):
         lies = done.pop("jaw_deg") + (0.0 if width == geo.bar[0] else 90.0)                 # heading of the bar once squeezed; from there on it turned with the hand
         hand.facing = view.yaw_deg + (lies - view.yaw_deg + 90.0) % 180.0 - 90.0 + done.pop("turned_deg")
         return {"from_mm": np.round(bar, 1).tolist(), "held_by": "ends" if width == geo.bar[0] else "sides", **done}
+
+    def haul(self, view: BoxView) -> dict:
+        """The box lies crosswise very far out. Turning it there pushes it 2-5 cm farther, out of reach. So first take the box itself by its two ends and carry it in just above the desk,
+        still crosswise. The hand is empty and up afterwards; take a new photo next. Raises SkillError, with the box let go, if it did not work."""
+        hand, geo, box = self.hand, self.geo, np.asarray(view.xy_mm, float)
+        (r, b), long = polar(box), geo.box[0]
+        need = long / 2 + BOX_ROOM + REACH                          # from the middle of the box to the outer side of a finger
+        way, stops = self.plan(Handle(box, long, BOX_ROOM, 0.0, geo.box[2], HAUL_UP, hold=HOLD_LOW), [(HAUL_TO, b)], lambda points: min(hand._room(p) for p in points) >= need)
+        hand.say(f"the box lies crosswise {r / 10:.0f} cm out, {side_of(b)}: carrying it in to {way.to[0] / 10:.0f} cm first, held by its two ends, the hand leaning {way.lean:.0f} degrees")
+        width = self.take(way, lambda gap: long if abs(gap - long) < BOX_FITS else None)
+        done = self.tow(way, stops, width)
+        lies = done.pop("jaw_deg")                                  # the fingers turn it square as they close, and the slots run along its long side
+        hand.facing = view.yaw_deg + (lies - view.yaw_deg + 90.0) % 180.0 - 90.0 + done.pop("turned_deg")
+        return {"from_mm": np.round(box, 1).tolist(), "held_by": "box", **done}
 
     def swivel(self, view: BoxView) -> dict:
         """The box lies crosswise: turn it on the spot until the bar roughly points at the arm. The closed fingertips push one end of its near side outwards, low down. The bar stays in its

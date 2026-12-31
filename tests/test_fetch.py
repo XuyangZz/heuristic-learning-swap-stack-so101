@@ -72,6 +72,24 @@ def test_a_box_lying_crosswise_does_not_fall_over(made):
     assert done["held_by"] == "sides" and polar(world.box[:2])[0] < 245 and world.seated_in() == "left" and tipped[0] < 15.0, (done, world.box, tipped)
 
 
+def test_a_box_lying_crosswise_very_far_out_is_carried_in_before_it_is_turned(made):
+    """2026-12-31, simulation: turned on the spot at 40 cm it was pushed to 43-45 cm, out of reach, in 5 of 12 runs. The fingers take the box itself by its two ends and
+    carry it just above the desk. Sliding it on the desk instead it reared up by 21-28 degrees: so wide open the fingers hold it by its upper edges only."""
+    world, robot, task = made(swap, box=(*at(397.6, -27.3), -27.3 + 85.8), bar="right", desk=0.6, box_g=24.0)
+    hand = Keeper(robot, task)
+    tick, tipped = world.tick, [0.0]
+
+    def watched():
+        tick()
+        tipped[0] = max(tipped[0], float(np.degrees(np.arccos(np.clip(world.data.body("slots").xmat[8], -1, 1)))))
+    world.tick = watched
+    done = hand.fetch.bring(hand.look()[1])
+    assert done["held_by"] == "box" and 280 < polar(world.box[:2])[0] < 325 and world.seated_in() == "right" and tipped[0] < 12.0, (done, world.box, tipped)
+    after = hand.look()[1]
+    assert abs(turned(world.box[:2], world.box[2])) > 70 and after.bar in ("right", None)            # still crosswise, and the slots keep their names
+    assert "turned_from_deg" in hand.fetch.bring(after)                                               # from here it is turned as before
+
+
 @pytest.mark.parametrize("felt, says", [(False, "came out"), (True, "misread")])
 def test_a_bar_that_changed_slots_on_the_way_is_not_done(made, monkeypatch, felt, says):
     """Dragging cannot move the bar to the other slot. If the photo says so, it has come out, or was misread from afar: the hand has to feel for it."""
