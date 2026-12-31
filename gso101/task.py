@@ -55,10 +55,42 @@ class Runner:
         data = {"time": datetime.now().isoformat(timespec="seconds"), **data}
         (self.folder / f"{n:02d}_{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    def _drops(self) -> bool:
+        """Whether what is moved may be let go tilted: a box going into a dish."""
+        goal, objects = self.task["goal"], self.task["objects"]
+        return objects[goal["move"]]["shape"]["type"] == "box" and "support" in objects[goal["onto"]]
+
+    def _seen_all(self, scene) -> bool:
+        goal, objects = self.task["goal"], self.task["objects"]
+        return all(scene.find(n, objects[n]) is not None for n in (goal["move"], goal["onto"]))
+
+    def _look(self):
+        """A photo from rest; if something is missing or the folded arm hides the result, one more from each side."""
+        robot = self.robot
+        scene = robot.look()
+        fine = robot.holding or (goal_met(scene, self.task, self.before)[0] if self.before is not None else self._seen_all(scene))
+        scene.notes.clear()
+        if fine:
+            return scene
+        for side in (1.0, -1.0):
+            try:
+                other = robot.look_aside(side)
+            except (SafetyError, Unreachable, SkillError):
+                continue
+            better = goal_met(other, self.task)[0] if self.before is not None else self._seen_all(other)   # taken elsewhere: not comparable with before
+            other.notes.clear()
+            if better:
+                return other
+        return scene
+
     def step(self) -> str:
         """Do one step, return continue / done / stopped."""
         robot, objects = self.robot, self.task["objects"]
-        scene = robot.look()
+        try:
+            scene = self._look()
+        except (SafetyError, Unreachable) as exc:
+            self.say(f"cannot move the arm out of the way for a photo: {exc}")
+            return "stopped"
         holding = robot.holding["name"] if robot.holding else None
         try:
             d = self.brain.decide(scene, self.task, holding, self.history)
@@ -98,11 +130,11 @@ class Runner:
                     goal = self.task["goal"]                # where it goes next: far out, the hand has to lean in a way that works at both ends
                     onto = scene.find(goal["onto"], objects[goal["onto"]]) if d.target == goal["move"] else None
                     done = robot.pick(d.target, spec, found, onto=None if onto is None else robot.cam.to_robot(onto.xy_mm),
-                                      support_mm=0.0 if onto is None else objects[goal["onto"]]["support"]["height_mm"])
+                                      support_mm=0.0 if onto is None else objects[goal["onto"]]["support"]["height_mm"], drop=self._drops())
                     entry.update(ok=True, result=f"holding it, finger gap {done['gap_mm']} mm")
                 else:
                     self.before = scene
-                    done = robot.place(robot.cam.to_robot(found.xy_mm), spec["support"]["height_mm"], top_mm=spec["shape"].get("height_mm", 0))
+                    done = robot.place(robot.cam.to_robot(found.xy_mm), spec["support"]["height_mm"], top_mm=spec["shape"].get("height_mm", 0), drop=self._drops())
                     entry.update(ok=True, result="released it there")
             except (SkillError, SafetyError, Unreachable) as exc:
                 entry["result"] = str(exc)
