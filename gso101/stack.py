@@ -436,6 +436,7 @@ class Stacker:
         if self.robot.holding:
             raise SkillError("holding", f"already holding the {self._name()}")
         self._check(view, name)
+        view = self._bring_in(view, name)
         self.felt, turn = view.on, self.plan(view, name)
         self.pick(name, view.rings[name], turn)
         self.log = log = []
@@ -596,6 +597,49 @@ class Stacker:
     def _turns(self, xy, radius, others) -> list[float]:
         """Wrist angles at which neither finger touches the neighbours, least turn first. others are (position, radius)."""
         return [t for t in (0.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 75.0, -75.0, 90.0, -90.0) if self.room(xy, radius, t, others) >= 3]
+
+    def _bring_in(self, view: PartsView, name: str) -> PartsView:
+        """A ring farther out than the upright hand can grab (with workspace.far_mm): take it with the hand leaning, set it down nearer and look again."""
+        robot, ring, xy, label = self.robot, self.parts.rings[name], view.rings[name], self.parts.names[name]
+        if robot.env.far <= robot.env.ws["radius_mm"][1]:
+            return view
+        others = [(view.peg, self.parts.base / 2), *((p, self.parts.rings[n].outer / 2) for n, p in view.rings.items() if n != name), *self._strangers()]
+        for turn in self._turns(xy, ring.outer / 2, others):
+            try:
+                self.reach_down(name, xy, turn)
+                return view
+            except (Unreachable, SafetyError):
+                continue
+        spot = self._near_spot(name, xy, others)
+        if spot is None:
+            return view                                          # planning says why
+        self.say(f"  the {label} is {np.hypot(xy[0] - PAN_AXIS_X, xy[1]):.0f} mm out, too far for the upright hand: bringing it nearer with the hand leaning")
+        spec = {"shape": {"type": "cylinder", "diameter_mm": ring.outer, "height_mm": ring.height}, "grasp": {"width_mm": ring.outer, "tip_mm": self.feel["tip_mm"][name]}}
+        robot._pick_at(label, spec, np.asarray(xy, float), [], None, onto=spot)
+        robot.place(spot, 0.0, top_mm=ring.height)
+        robot.ready()
+        robot.travel, self.fresh = self.high, False
+        view = self.look()[1]
+        if view is None or name not in view.rings:
+            raise SkillError("not_found", f"the {label} was not found after bringing it nearer")
+        return view
+
+    def _near_spot(self, name: str, xy, others):
+        """Free table space the upright hand can grab the ring from, towards the side it came from."""
+        ring = self.parts.rings[name]
+        bearing = float(np.clip(np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)), -35.0, 35.0))
+        for r in (200.0, 220.0, 180.0, 160.0):
+            for off in (0.0, 15.0, -15.0, 30.0, -30.0):
+                b = np.radians(bearing + off)
+                p = np.array([PAN_AXIS_X + r * np.cos(b), r * np.sin(b)])
+                if not all(np.hypot(*(p - q)) > ring.outer / 2 + size + 30.0 for q, size in others) or 0.0 not in self._turns(p, ring.outer / 2, others):
+                    continue
+                try:
+                    self.reach_down(name, p, 0.0)
+                    return p
+                except (Unreachable, SafetyError):
+                    continue
+        return None
 
     def plan(self, view: PartsView, name: str) -> float:
         """Work it out before moving: can it be grabbed, is the post in reach, is there room for the fingers. Returns how many degrees the wrist turns for the grab."""

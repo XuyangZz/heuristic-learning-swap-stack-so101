@@ -38,6 +38,7 @@ class Envelope:
         self.kin, self.surface = kin, surface
         self.ws = rig["workspace"]
         self.max_step = 6.0     # any joint differs by at most this much between neighbouring path points, so the check is dense enough
+        self.far = max(float(self.ws.get("far_mm") or 0.0), self.ws["radius_mm"][1])     # how far out with the hand leaning
 
     def heights(self, q, gap_mm: float = 30.0) -> tuple[np.ndarray, float]:
         """Position of the fixed finger tip, and the height above the table of the lower of the two tips."""
@@ -63,7 +64,7 @@ class Envelope:
             if self.heights(path[-1], gap_mm)[1] < floor - 0.3:
                 raise SafetyError(f"the fingertip is only {start:.1f} mm above the table and this path does not lift it")
             floor = start
-        r_lo, r_hi = self.ws["radius_mm"]
+        r_lo, r_hi = self.ws["radius_mm"][0], self.far
         for q in path:
             tip, height = self.heights(q, gap_mm)
             radius = float(np.hypot(tip[0] - PAN_AXIS_X, tip[1]))
@@ -73,14 +74,19 @@ class Envelope:
                 raise SafetyError(f"fingertip height {height:.0f} mm above the maximum")
             if not r_lo - 25 <= radius <= r_hi + 25:      # the bounds are for the grasp point, the fingertip gets 25 mm of margin
                 raise SafetyError(f"fingertip {radius:.0f} mm from the pan axis, outside the workspace")
-            if tip[0] < self.ws["x_min_mm"] - 25 or not self.ws["y_mm"][0] - 25 <= tip[1] <= self.ws["y_mm"][1] + 25:
+            if self.far > self.ws["radius_mm"][1] and radius >= r_lo + 60:       # reaching far: to the sides too, well clear of the base
+                if tip[0] < -25 or abs(tip[1]) > self.far + 25:
+                    raise SafetyError(f"fingertip at ({tip[0]:.0f}, {tip[1]:.0f}), outside the workspace")
+            elif tip[0] < self.ws["x_min_mm"] - 25 or not self.ws["y_mm"][0] - 25 <= tip[1] <= self.ws["y_mm"][1] + 25:
                 raise SafetyError(f"fingertip at ({tip[0]:.0f}, {tip[1]:.0f}), outside the workspace")
 
     def allows_target(self, x: float, y: float) -> bool:
         """Whether the grasp point may go here."""
         r = float(np.hypot(x - PAN_AXIS_X, y))
-        return (self.ws["radius_mm"][0] <= r <= self.ws["radius_mm"][1] and x >= self.ws["x_min_mm"]
+        near = (self.ws["radius_mm"][0] <= r <= self.ws["radius_mm"][1] and x >= self.ws["x_min_mm"]
                 and self.ws["y_mm"][0] <= y <= self.ws["y_mm"][1])
+        leaning = self.far > self.ws["radius_mm"][1] and self.ws["radius_mm"][0] + 60 <= r <= self.far and x >= 0.0
+        return near or leaning
 
 
 def densify(path_deg, step_deg: float = 2.0) -> np.ndarray:

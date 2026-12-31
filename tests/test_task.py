@@ -242,3 +242,31 @@ def test_unreachable_spot_is_skipped_and_the_cube_is_put_down(bench, task):
     out = arm_cal.collect_places(robot, "cube", task["objects"]["cube"], plan, said.append, kept)
     assert out is kept and len(kept) == 6 and sum("skipping" in s for s in said) == 2
     assert not robot.holding and world.body_xy_yaw()[2] < 2
+
+
+def _reaching_far(monkeypatch, robot):
+    monkeypatch.setitem(robot.rig["workspace"], "far_mm", 420.0)
+    monkeypatch.setattr(robot.env, "far", 420.0)
+
+
+@pytest.mark.parametrize("cube, plate", [((380, 40, 20), (220, -110)), ((230, 90, 10), (370, -40)), ((300, 210, 0), (320, -190))], ids=["cube far", "plate far", "both far"])
+def test_leaning_the_hand_reaches_farther(bench, task, monkeypatch, cube, plate):
+    """Upright, the hand stops about 28 cm from the arm (the authors' arm reaches 43). With workspace.far_mm set it leans out, takes the thing level and puts it down level."""
+    world, robot = bench
+    _reaching_far(monkeypatch, robot)
+    world.set_cube(*cube)
+    world.set_plate(*plate)
+    said = []
+    assert Runner(robot, LocalBrain(), task, say=said.append).run() == "done", said[-3:]
+    x, y, z, _ = world.body_xy_yaw()
+    assert np.hypot(x - plate[0], y - plate[1]) < 12 and z < 6
+
+
+def test_without_far_reach_a_far_cube_is_left_alone(bench, task):
+    world, robot = bench
+    world.set_cube(380, 40, 20)
+    world.set_plate(220, -110)
+    said = []
+    assert Runner(robot, LocalBrain(), task, say=said.append).run() == "stopped"
+    x, y, *_ = world.body_xy_yaw()
+    assert np.hypot(x - 380, y - 40) < 1 and any("outside the workspace" in line for line in said), said[-3:]

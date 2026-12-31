@@ -1825,3 +1825,14 @@ def test_a_wrist_reading_that_fits_the_measured_offset_is_used(rings_bench, monk
     monkeypatch.setattr(hand.arm, "grip", close)
     hand.pick("flat", seen)
     assert off[0] < 5.0 and hand.robot.holding      # the old code closed 9 mm off; how close the new one gets differs a little between computers (4.2 mm on Linux)
+
+
+def test_a_ring_beyond_the_upright_hand_is_brought_nearer_first(rings_bench, monkeypatch):
+    """2026-12-30: a flat ring 27.5 cm out was refused. With workspace.far_mm the hand leans out, sets it down nearer and stacking goes on as usual."""
+    world, robot, hand = rings_bench(spots={**SPOTS, "flat": (370.0, -20.0)})
+    monkeypatch.setitem(robot.rig["workspace"], "far_mm", 420.0)
+    monkeypatch.setattr(robot.env, "far", 420.0)
+    said = []
+    hand.say = said.append
+    hand.stack(hand.look()[1], "flat")
+    assert world.stacked() == ["flat"] and any("too far for the upright hand" in line for line in said), said

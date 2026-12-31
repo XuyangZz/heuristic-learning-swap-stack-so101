@@ -29,6 +29,11 @@ ABOVE_DEG, READY_DEG = 0.6, 1.5             # this close after travelling counts
                                             # and photos need even less precision
 TOUCH_SPEED, TOUCH_LAG_MM = 0.12, 1.8       # touching lowers about 10 mm per second; stop when the tip lags this much extra, about 0.2 N
 TOUCH_FROM_MM = 45.0                        # lower slowly from this high. Friction must be overcome at the start, the lag of the first ten mm is not real
+LEANS = (0.0, 15.0, 30.0, 45.0, 60.0, 70.0)  # degrees the hand may lean outwards to reach farther, tried in this order (only with workspace.far_mm set)
+LEAN_STEP = 30.0                            # putting down may lean this much more or less than picking up did: let go just above the table, the thing settles flat
+ACROSS = 45.0                               # leaning, fingers closing off straight across the arm end up one higher than the other: up to this far off, the grip is
+                                            # taken higher so that the lower tip clears the table (a box has a face within 45 degrees, a round thing needs none)
+ALIGN = 20.0                                # a box no further than this from straight across is simply taken straight across: the flat finger pads turn it square
 
 
 def first_contact(command, actual) -> int | None:
@@ -68,6 +73,10 @@ def first_contact(command, actual) -> int | None:
     return int(down[np.abs(c - knee).argmin()])
 
 
+def _height(shape: dict) -> float:
+    return float(shape["size_mm"][2] if "size_mm" in shape else shape.get("height_mm", 0.0))
+
+
 def _wrap(a, turn=360.0):
     return (a + turn / 2) % turn - turn / 2
 
@@ -82,6 +91,9 @@ class Robot:
         self.env = Envelope(self.kin, rig, Surface(table.surface))
         self.travel = rig["workspace"]["travel_mm"]
         self.tilt = rig["workspace"]["max_tilt_deg"]
+        self.leaned = 0.0            # how far the hand leans outwards where it is now, set by the skills that reach far
+        wrist = rig.get("cameras", {}).get("wrist", {})
+        self._camera = np.array((wrist.get("hand_eye") or wrist.get("reference_hand_eye") or {}).get("at_mm", (0.0, 76.0, -20.0)), float)
         self.holding: dict | None = None
         self.last_place: dict | None = None
         self.last_pick: dict | None = None
@@ -124,9 +136,21 @@ class Robot:
         steps = max(1, int(np.ceil(abs(h_to - h_from) / 5.0)))
         path, q = [], q_from
         for h in np.linspace(h_from, h_to, steps + 1)[1:]:
-            q = self._solve(xy, h, local, yaw, seed_deg=q, near=True, lean_deg=lean)
+            try:                                  # leaning, hold the lean closely, or one fingertip drops
+                q = self._solve(xy, h, local, yaw, seed_deg=q, near=True, lean_deg=lean, **({"max_tilt_deg": 3.0} if lean else {}))
+            except Unreachable:
+                if not lean:
+                    raise
+                q = self._solve(xy, h, local, yaw, seed_deg=q, near=True, lean_deg=lean)
             path.append(q)
         return path
+
+    def _height(self, q, local, gap, lean) -> float:
+        """Where a lift from posture q starts: the lower fingertip. Leaning, the fingers may not be level, and then the height of the point being moved itself."""
+        if not lean:
+            return self.env.heights(q, gap)[1]
+        p = self.kin.point(q, local)
+        return float(p[2] - self.env.surface.z(p[0], p[1]))
 
     def _lower(self, path, top_mm):
         """Lower along a vertical path in one go. Returns (result, height above the table); contact if stopped by something.
@@ -152,13 +176,13 @@ class Robot:
         higher = [q for q in path[::-1] if self.env.heights(q, gap)[1] > now + 1.0]
         self._glide(higher or path[:1], LIFT_SPEED)
 
-    def _hand_y(self, xy) -> float:
-        """How far a point on the table is off right now across the finger faces."""
+    def _hand_y(self, xy, z=None) -> float:
+        """How far a point above the table is off right now across the finger faces. z is its height in the arm frame, needed when the hand leans."""
         p, r = self.kin.pose(self.arm.state()["measured"][:5])
-        return float((r.T @ np.array([xy[0] - p[0], xy[1] - p[1], 0.0]))[1])
+        return float((r.T @ np.array([xy[0] - p[0], xy[1] - p[1], 0.0 if z is None else z - p[2]]))[1])
 
-    def _sweep(self, q_from, q_to, local):
-        """Swing round the base at travel height instead of a straight line, so it does not pass near the base."""
+    def _sweep(self, q_from, q_to, local, leans=(0.0, 0.0)):
+        """Swing round the base at travel height instead of a straight line, so it does not pass near the base. leans are how far the hand leans at both ends; it changes evenly on the way."""
         def polar(q):
             p = self.kin.point(q, local)
             return np.hypot(p[0] - PAN_AXIS_X, p[1]), np.degrees(np.arctan2(p[1], p[0] - PAN_AXIS_X)), self.kin.jaw_yaw_deg(q)
@@ -172,9 +196,23 @@ class Robot:
             b = np.radians(b0 + s * (b1 - b0))
             r = r0 + s * (r1 - r0)
             xy = (PAN_AXIS_X + r * np.cos(b), r * np.sin(b))
-            q = self._solve(xy, self.travel, local, y0 + s * turn, seed_deg=q, near=True)
+            if any(leans):
+                q = self._on_the_way(xy, local, y0 + s * turn, leans[0] + s * (leans[1] - leans[0]), q)
+            else:
+                q = self._solve(xy, self.travel, local, y0 + s * turn, seed_deg=q, near=True)
             path.append(q)
-        return path
+        return path + [q_to] if any(leans) else path
+
+    def _on_the_way(self, xy, local, yaw, lean, seed):
+        """One posture of a swing with the hand leaning. In between, the exact wrist angle and lean do not matter; if they cannot be had there, the nearest that can."""
+        across = float(np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X))) + 90.0
+        for way in (yaw, across):
+            for off in (0.0, 10.0, -10.0, 20.0, -20.0, 30.0):
+                try:
+                    return self._solve(xy, self.travel, local, way, seed_deg=seed, near=True, lean_deg=max(lean + off, 0.0), max_tilt_deg=25.0)
+                except Unreachable:
+                    continue
+        raise Unreachable(f"no way past ({xy[0]:.0f}, {xy[1]:.0f}) mm with the hand leaning")
 
     def _roll_sign(self):
         q = np.array([0.0, 15.0, 45.0, 30.0, 0.0])
@@ -185,8 +223,8 @@ class Robot:
         r = self.rig["arm"]["ready_radius_mm"]
         return self._solve((PAN_AXIS_X + r, 0.0), self.travel, local, 0.0, seed_deg=(0, -30, 60, 60, 0))
 
-    def _hover_path(self, q_to, local):
-        """From the present position to above the target. From rest, lift to the ready pose first; if low, lift straight first."""
+    def _hover_path(self, q_to, local, lean: float = 0.0):
+        """From the present position to above the target. From rest, lift to the ready pose first; if low, lift straight first. lean is how far the hand leans there."""
         path, q = [], self._ref()[:5]
         if self.at_rest():
             q = self.ready_pose()
@@ -195,9 +233,59 @@ class Robot:
             tip, height = self.env.heights(q, self._gap())
             if height < self.travel - 6:
                 p = self.kin.point(q, local)
-                path += self._vertical(q, p[:2], height, self.travel, local, self.kin.jaw_yaw_deg(q))
+                path += self._vertical(q, p[:2], self._height(q, local, self._gap(), self.leaned), self.travel, local, self.kin.jaw_yaw_deg(q), self.leaned)
                 q = path[-1]
-        return path + self._sweep(q, q_to, local)
+        return path + self._sweep(q, q_to, local, (0.0 if self.at_rest() else self.leaned, lean))
+
+    # ---- reaching far: the hand leans outwards ----
+    def _leans(self) -> tuple:
+        return LEANS if self.env.far > self.env.ws["radius_mm"][1] else LEANS[:1]
+
+    def _posture(self, xy, height, local, yaws, lean, gap: float, round_: bool = True, top: float = 0.0):
+        """Postures above xy (at travel height) and straight down to height, with the hand leaning lean degrees outwards: (hover, down, height, skew), or None.
+        gap is how far the fingers are open on the way; round_ says the closing direction is free (a round thing), else only yaws will do, and the height may
+        go up so that the lower of two unlevel tips clears the table, but not so far that the higher one misses a thing top mm tall (0 means no such limit).
+        skew is how far the closing direction is off straight across the arm."""
+        options = []
+        if not lean:
+            for yaw in yaws:
+                try:
+                    hover = self._solve(xy, self.travel, local, yaw)
+                    options.append((abs(hover[4]) + 3 * self.kin.tilt_deg(hover), hover, self._vertical(hover, xy, self.travel, height, local, yaw), height, 0.0))
+                except Unreachable:
+                    continue
+        else:
+            b = float(np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)))
+            skew = lambda y: float(_wrap(y - b - 90.0, 180.0))
+            faces = [] if round_ else sorted((y for y in yaws if abs(skew(y)) <= ACROSS), key=lambda y: abs(skew(y)))
+            for yaw in [b + 90.0, *faces] if round_ or faces and abs(skew(faces[0])) <= ALIGN else faces:
+                apart = gap * np.sin(np.radians(lean)) * np.sin(np.radians(abs(skew(yaw))))       # how much higher one tip is than the other
+                low_enough = max(height, 4.0 + apart / 2)
+                if top and apart and low_enough + apart / 2 > top - 3.0:
+                    continue
+                for roll in (-85.0, 85.0):              # the wrist camera is on one side of the hand: keep it on the upper one
+                    for seed in ((20.0, 10.0, 50.0), (50.0, -40.0, 40.0), (75.0, -65.0, 15.0)):
+                        try:
+                            hover = self._solve(xy, self.travel, local, yaw, lean_deg=lean, max_tilt_deg=3.0, seed_deg=(-b, *seed, roll), near=True)
+                            down = self._vertical(hover, xy, self.travel, low_enough, local, yaw, lean)
+                        except Unreachable:
+                            continue
+                        at, turn = self.kin.pose(down[-1])
+                        low = at + turn @ self._camera
+                        clear = float(low[2] - self.env.surface.z(low[0], low[1])) - 19.0       # the camera body is about 38 mm across
+                        if clear <= 5.0:
+                            break
+                        try:
+                            self.env.check(densify(np.vstack([hover, *down])), gap)
+                        except SafetyError:
+                            break
+                        options.append((abs(skew(yaw)) - 0.01 * clear, hover, down, low_enough, skew(yaw)))
+                        break
+                if options:
+                    break
+        if not options:
+            return None
+        return min(options, key=lambda o: o[0])[1:]
 
     # ---- basic actions ----
     def start(self):
@@ -218,6 +306,7 @@ class Robot:
         else:
             local = grasp_point(self.holding["width_mm"] if self.holding else 30)
             self._go(self._hover_path(self.ready_pose(local), local), tol=READY_DEG)
+        self.leaned = 0.0
 
     def rest(self):
         """Go back to the rest pose. Not allowed while holding something: put it down first."""
@@ -256,18 +345,19 @@ class Robot:
         turn = float(np.degrees(np.arctan2(self.cam.correction[1, 0], self.cam.correction[0, 0])))
         return {"any": [yaw_deg + turn, yaw_deg + turn + 90], "x": [yaw_deg + turn], "y": [yaw_deg + turn + 90]}[along]
 
-    def pick(self, name: str, spec: dict, found: Found, side_mm: float | None = None) -> dict:
-        """Pick up a recognised object and lift it to travel height."""
+    def pick(self, name: str, spec: dict, found: Found, side_mm: float | None = None, onto=None, support_mm: float = 0.0) -> dict:
+        """Pick up a recognised object and lift it to travel height. onto is where it will be put next, if known (arm coordinates): the hand then takes it leaning
+        in a way it can also put it down there."""
         xy = self.cam.to_robot(found.xy_mm)
-        return self._pick_at(name, spec, xy, self._yaw_options(spec, found.yaw_deg, xy), side_mm)
+        return self._pick_at(name, spec, xy, self._yaw_options(spec, found.yaw_deg, xy), side_mm, onto, support_mm)
 
     def pick_back(self, name: str, spec: dict) -> dict:
         """Pick up again what was just put down, from the same spot. Uses only the arm's own coordinates, so the camera's accuracy does not matter."""
         if not self.last_place:
             raise SkillError("empty", "nothing was put down just now")
-        return self._pick_at(name, spec, np.array(self.last_place["at_mm"]), [self.last_place["yaw_deg"]], None)
+        return self._pick_at(name, spec, np.array(self.last_place["at_mm"]), [self.last_place["yaw_deg"]], None, prefer=self.last_place.get("lean", 0.0))
 
-    def _pick_at(self, name, spec, xy, yaws, side_mm) -> dict:
+    def _pick_at(self, name, spec, xy, yaws, side_mm, onto=None, support_mm: float = 0.0, prefer: float = 0.0) -> dict:
         if self.holding:
             raise SkillError("holding", f"already holding {self.holding['name']}")
         side = self.rig["gripper"]["side_clearance_mm"] if side_mm is None else side_mm
@@ -275,24 +365,35 @@ class Robot:
         if not self.env.allows_target(*xy):
             raise SkillError("out_of_reach", f"{name} at ({xy[0]:.0f}, {xy[1]:.0f}) mm is outside the workspace, put it closer")
         open_local, held_local = grasp_point(width, side), grasp_point(width)
-        options = []
-        for yaw in yaws:
-            try:
-                hover = self._solve(xy, self.travel, open_local, yaw)
-                options.append((abs(hover[4]) + 3 * self.kin.tilt_deg(hover), hover, self._vertical(hover, xy, self.travel, tip, open_local, yaw)))
-            except Unreachable:
-                continue
-        if not options:
-            raise SkillError("out_of_reach", f"{name} at ({xy[0]:.0f}, {xy[1]:.0f}) mm: the gripper cannot take a suitable pose")
-        _, hover, down = min(options, key=lambda o: o[0])
+        leans, found, at_target, round_ = self._leans(), None, {}, spec["shape"]["type"] == "cylinder"
+        for lean in sorted(leans, key=lambda v: (abs(v - prefer), v)):
+            found = self._posture(xy, tip, open_local, yaws, lean, width + 2 * side, round_, _height(spec["shape"]))
+            if found and onto is not None and len(leans) > 1:        # it must be able to go on from there
+                for there in [v for v in leans if abs(v - lean) <= LEAN_STEP]:
+                    key = there, round(found[3])                # it is put down the same way off straight across as it was taken
+                    if key not in at_target:
+                        bearing = float(np.degrees(np.arctan2(onto[1], onto[0] - PAN_AXIS_X)))
+                        at_target[key] = self._posture(onto, found[2] + support_mm + 1.0 + 8.0 * np.sin(np.radians(there)), held_local,
+                                                       [bearing + 90.0 + found[3]], there, width, False)
+                    if at_target[key]:
+                        break
+                else:
+                    found = None
+            if found:
+                break
+        if not found:
+            why = "" if len(leans) == 1 else ", even leaning the hand" + ("" if onto is None else ", that also reaches where it goes")
+            raise SkillError("out_of_reach", f"{name} at ({xy[0]:.0f}, {xy[1]:.0f}) mm: the gripper cannot take a suitable pose{why}")
+        hover, down, tip, skew = found
         shape = spec["shape"]
         top = shape["size_mm"][2] if "size_mm" in shape else shape.get("height_mm", 0.0)
 
         self.arm.grip(self.gripper.pct(width + 2 * side))
         try:
-            self._go(self._hover_path(hover, open_local), tol=ABOVE_DEG)
+            self._go(self._hover_path(hover, open_local, lean), tol=ABOVE_DEG)
         except (SafetyError, Unreachable) as exc:
             raise SkillError("path", f"no feasible path to above {name}: {exc}") from exc
+        self.leaned = lean
         done, height = self._lower(down, top)
         if done.status == "contact":
             self._back_up([hover] + down)
@@ -304,18 +405,19 @@ class Robot:
             self.arm.grip(self.gripper.pct(width + 2 * side))
             self._back_up([hover] + down)
             raise SkillError("missed", f"after closing the finger gap is only {gap:.0f} mm, {name} was missed")
-        side_off = float(np.clip(self._hand_y(xy), -8.0, 8.0))      # sideways offset from where it stopped, made up for when placing
+        z = None if not lean else float(self.env.surface.z(xy[0], xy[1])) + tip
+        side_off = float(np.clip(self._hand_y(xy, z), -8.0, 8.0))      # sideways offset from where it stopped, made up for when placing
         self.last_pick = {"joints_deg": self.arm.state()["measured"][:5]}
         held_local = held_local + [0.0, side_off, 0.0]
         q = self._ref()[:5]
         at = self.kin.point(q, held_local)
         yaw = self.kin.jaw_yaw_deg(q)
-        self._glide(self._vertical(q, at[:2], self.env.heights(q, gap)[1], self.travel, held_local, yaw), LIFT_SPEED)
+        self._glide(self._vertical(q, at[:2], self._height(q, held_local, gap, lean), self.travel, held_local, yaw, lean), LIFT_SPEED)
         gap = self._gap()
         if gap < width - tol:
             self.arm.grip(self.gripper.pct(width + 2 * side))
             raise SkillError("dropped", f"{name} fell while lifting")
-        self.holding = {"name": name, "width_mm": width, "tip_mm": tip, "side_mm": side, "y_mm": side_off}
+        self.holding = {"name": name, "width_mm": width, "tip_mm": tip, "side_mm": side, "y_mm": side_off, "lean": lean, "skew": skew}
         return {"gap_mm": round(gap, 1), "at_mm": [round(float(v), 1) for v in at[:2]]}
 
     def place(self, xy_robot, support_mm: float = 0.0, yaw_deg: float | None = None, top_mm: float = 0.0) -> dict:
@@ -331,19 +433,37 @@ class Robot:
         if not self.env.allows_target(*xy_robot):
             raise SkillError("out_of_reach", f"the drop point ({xy_robot[0]:.0f}, {xy_robot[1]:.0f}) mm is outside the workspace")
         bearing = float(np.degrees(np.arctan2(xy_robot[1], xy_robot[0] - PAN_AXIS_X)))
+        taken, lean, down = h.get("lean", 0.0), None, None
         try:
-            hover = self._solve(xy_robot, self.travel + support_mm, local, bearing if yaw_deg is None else yaw_deg)
-            yaw = self.kin.jaw_yaw_deg(hover)
-            top = self._solve(xy_robot, self.travel, local, yaw, seed_deg=hover)
-            down = self._vertical(top, xy_robot, self.travel, tip, local, yaw)
-            self._go(self._hover_path(top, local), tol=ABOVE_DEG)
+            for there in [v for v in self._leans() if abs(v - taken) <= LEAN_STEP]:     # the least leaning first: a hand lying flat hits plate rims
+                if not there:
+                    try:
+                        hover = self._solve(xy_robot, self.travel + support_mm, local, bearing if yaw_deg is None else yaw_deg)
+                        yaw = self.kin.jaw_yaw_deg(hover)
+                        top = self._solve(xy_robot, self.travel, local, yaw, seed_deg=hover)
+                        lean, down = 0.0, self._vertical(top, xy_robot, self.travel, tip, local, yaw)
+                    except Unreachable:
+                        continue
+                else:
+                    raised = tip + abs(h["y_mm"]) * np.sin(np.radians(there))          # leaning, being off across the fingers also means off in height
+                    posture = self._posture(xy_robot, raised, local, [bearing + 90.0 + h.get("skew", 0.0)], there, h["width_mm"], False)
+                    if not posture:
+                        continue
+                    (top, down, tip, _), lean = posture, there
+                    yaw = self.kin.jaw_yaw_deg(top)
+                break
+            if down is None:
+                raise Unreachable(f"cannot put it down at ({xy_robot[0]:.0f}, {xy_robot[1]:.0f}) mm without tipping it over")
+            self._go(self._hover_path(top, local, lean), tol=ABOVE_DEG)
         except (SafetyError, Unreachable) as exc:
             raise SkillError("path", f"no feasible path to the drop point: {exc}") from exc
+        self.leaned = lean
         if self._gap() < h["width_mm"] - self.rig["gripper"]["width_tolerance_mm"]:
             self.holding = None
             raise SkillError("dropped", f"{h['name']} fell on the way")
-        done, height = self._lower(down, h["tip_mm"] + max(top_mm, support_mm))
-        if done.status == "contact" and height > max(tip + 6, h["tip_mm"] + top_mm + 5):
+        early = h["width_mm"] / 2 * np.sin(np.radians(abs(lean - taken)))          # held tilted against the table, its lower edge lands first
+        done, height = self._lower(down, h["tip_mm"] + max(top_mm, support_mm) + early)
+        if done.status == "contact" and height > max(tip + 6, h["tip_mm"] + top_mm + 5) + early:
             self._back_up([top] + down)
             raise SkillError("blocked", f"touched something {height:.0f} mm above the table while putting down, did not let go")
         at = self.kin.point(done.measured_deg[:5], local)
@@ -351,9 +471,9 @@ class Robot:
         self.arm.grip(self.gripper.pct(h["width_mm"] + 2 * h["side_mm"]), 0.5)
         self.holding = None
         q = self._ref()[:5]
-        self._glide(self._vertical(q, self.kin.point(q, local)[:2], self.env.heights(q, self._gap())[1], self.travel, local, yaw), LIFT_SPEED)
+        self._glide(self._vertical(q, self.kin.point(q, local)[:2], self._height(q, local, self._gap(), lean), self.travel, local, yaw, lean), LIFT_SPEED)
         self.last_place = {"at_mm": [round(float(v), 2) for v in at[:2]], "joints_deg": done.measured_deg[:5], "yaw_deg": round(release_yaw, 1),
-                           "hand_y_mm": round(h["y_mm"], 2)}
+                           "hand_y_mm": round(h["y_mm"], 2), "lean": lean}
         return self.last_place
 
     def touch(self, xy_robot, lean_deg: float = 0.0, floor_mm: float = -30.0) -> np.ndarray:

@@ -95,7 +95,10 @@ class Runner:
                 return "stopped"
             try:
                 if d.action == "pick":
-                    done = robot.pick(d.target, spec, found)
+                    goal = self.task["goal"]                # where it goes next: far out, the hand has to lean in a way that works at both ends
+                    onto = scene.find(goal["onto"], objects[goal["onto"]]) if d.target == goal["move"] else None
+                    done = robot.pick(d.target, spec, found, onto=None if onto is None else robot.cam.to_robot(onto.xy_mm),
+                                      support_mm=0.0 if onto is None else objects[goal["onto"]]["support"]["height_mm"])
                     entry.update(ok=True, result=f"holding it, finger gap {done['gap_mm']} mm")
                 else:
                     self.before = scene

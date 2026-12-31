@@ -16,6 +16,7 @@ them one step at a time, in their language (`README.zh-CN.md` is the Chinese REA
 - **Never move it:** `tools/preflight.py` (also with `--servos`), `tools/guide.py`, `tools/find_base.py`,
   `tools/calibrate.py check`, `gso101.service run --real` without `--motion`, `gso101.service status`,
   `run.py --look`, and everything with `--sim` or under `sim/`.
+- Set `workspace.far_mm` (reaching farther) only after the person confirms the base is clamped down.
 - Do not add `--yes` to `run.py` on a real arm unless the person asks for it after several successful runs, and never add
   `--force` to `release`. Do not read or print `.env`; the person puts their key there.
 

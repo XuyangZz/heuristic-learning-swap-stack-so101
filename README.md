@@ -50,6 +50,9 @@ Known gaps:
   which worked.
 - Gemini can misread a photo (once it took the post with the flat ring for empty); the program then asks for a person.
 - The servo and camera drivers were rewritten for this release and have run on the authors' arm only.
+- **Reaching past about 28 cm** (the hand leaning, [below](#reaching-farther-optional)) is off by default. The arm
+  itself was stretched to 43 cm on the authors' desk, but picking and putting down that far has only been done in
+  simulation.
 
 ## Let your coding agent guide you
 
@@ -344,7 +347,8 @@ reliable. Task 3 needs one more step for the wrist camera, with its post and rin
 with `--motion`).
 
 1. Put the cube and the plate front left or front right of the arm: not within 24 cm straight ahead (the gripper hides
-   that spot), and preferably within about 25 cm of the base (farther out the arm is less accurate). Do not put the cube
+   that spot), and preferably within about 25 cm of the base (farther out the arm is less accurate; see
+   [Reaching farther](#reaching-farther-optional)). Do not put the cube
    on the plate.
 2. Take your hands away and start with the rule-based decider:
 
@@ -451,6 +455,28 @@ uv run python run.py --task anything --brain gemini --say "put the glue stick in
 
 Objects up to 5 cm across at the narrowest, 6 cm high and 100 g; not green or transparent ones. "Left" and "right" are
 as seen from the arm, which is how the photo shows them.
+
+### Reaching farther (optional)
+
+With the hand pointing straight down the programs stop about 28 cm from the arm. The arm itself reaches farther: on
+the authors' desk the fingertips got to 43 cm with the hand leaning outwards. To let the tasks use that, add to
+`config/rig.local.yaml`:
+
+```yaml
+workspace:
+  far_mm: 420
+```
+
+- **Only with the base clamped down.** Stretched out, the arm's own weight tips a base that merely stands on the table.
+- Past about 28 cm the hand leans, and keeps a similar lean while carrying, so that things are put down level. The
+  fingers close straight across the arm; a cube must have a face roughly towards the arm (within 20° always works,
+  within 45° mostly).
+- Task 1 uses it directly. Task 3 first brings a far ring nearer, then stacks as usual; the post itself must be within
+  the upright range. Task 2 and `anything` keep to the upright range.
+- In simulation, 100 random layouts of task 1 (not counting 4 where the cube was hidden from the camera): 15 of 15 up
+  to 30 cm, 47 of 49 from 30 to 37 cm, 21 of 32 from 37 to 42 cm; task 3 with rings up to 39 cm: 23 of 24.
+- **Not yet run on a real arm.** The calibration points are all near: stretched to 43 cm the authors' hand was about
+  1 cm off. Expect to need calibration points farther out before this grips reliably.
 
 ### 9. Shut down
 

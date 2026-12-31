@@ -65,6 +65,8 @@ gripper:
 
 workspace:
   radius_mm: [105.0, 300.0]   # horizontal distance of the grasp point from the shoulder axis
+  far_mm: 0                   # reach farther by leaning the hand outwards, e.g. 420 (measured: 430 on the authors' arm). ONLY with
+                              # the base clamped down: stretched out, the arm tips a base that merely stands on the table
   x_min_mm: 120.0
   y_mm: [-210.0, 210.0]
   tip_min_mm: 3.0             # minimum fingertip height above the table

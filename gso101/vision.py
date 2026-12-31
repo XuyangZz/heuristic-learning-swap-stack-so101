@@ -195,9 +195,10 @@ class Scene:
         self.masks = colour_masks(bgr)
         self.unlike = _unlike_mat(*_smooth_lab(bgr))
         ws = rig["workspace"]
-        r = ws["radius_mm"][1] + 120         # a bit beyond reach: things out of reach are still recognised, to say so clearly
+        far = float(ws.get("far_mm") or 0.0)
+        r = max(ws["radius_mm"][1], far) + 120         # a bit beyond reach: things out of reach are still recognised, to say so clearly
         keep = np.zeros(bgr.shape[:2], np.uint8)
-        y0, y1 = ws["y_mm"][0] - 100, ws["y_mm"][1] + 100
+        y0, y1 = min(ws["y_mm"][0], -far) - 100, max(ws["y_mm"][1], far) + 100
         area = np.array([[70, y0], [r + 39, y0], [r + 39, y1], [70, y1]], float)
         cv2.fillPoly(keep, [self._outline(area)], 1)
         if shadow:
