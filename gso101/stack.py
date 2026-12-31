@@ -86,7 +86,7 @@ TOO_HOT = 55                # if the servos get this hot while trying one ring, 
 ROUNDS = 10                 # if not on, retry in place above the post, at most this many times
 SURE, NEARBY = 0.6, 9.0     # trust the wrist picture only if the outline matches this well and is within NEARBY mm of where the photo said
 AGREE, CROWD = 6.0, 50.0    # before grabbing, move to the wrist camera's position only if within AGREE mm of the photo's (or of what that camera usually reads, see _over); with other things within CROWD mm, half that
-MAKE_UP, SQUARE = 2.0, 2.0  # mm. Aim at most MAKE_UP past the ring to make up for stiff joints; before closing, turn the pan if the hand is more than SQUARE to one side
+SQUARE = 2.0                # before closing on a ring, turn the pan if the joint readings put the hand more than this (mm) to one side of it
 SPOT_ON = 0.8               # once aimed, go down only when the hand (by joint readings) is this close (mm) to where it should be. Stiff joints often stop 1 degree off: 3 mm at 200 mm
 TIGHT = (0.4,)              # regrip once when the scoop reaches here (0-1): about a second before touching the post; the gripper holds full force only 1.6 s, see motion.Executor.regrip
 SCOOP = 14.0                # the scoop is fast and the measured force noisy; the limit is relaxed to this
@@ -719,8 +719,7 @@ class Stacker:
         spot = seen if fits else np.asarray(xy, float)
         try:
             self._home_in(spot, robot.travel, wide, 0.0, turn)
-            # a joint that stopped short now may go all the way with the next command: make up only a little, _square_up does the rest
-            line = self._to_grip(name, robot._ref()[:5], spot + np.clip(self._short(spot, wide), -MAKE_UP, MAKE_UP), turn)
+            line = self._to_grip(name, robot._ref()[:5], spot + self._short(spot, wide), turn)
             robot.env.check(densify(np.vstack([robot._ref()[:5], *line])), ring.outer + 2 * self.feel["reach_mm"])
             return spot, line
         except (Unreachable, SafetyError):                          # if it cannot move there, go as before

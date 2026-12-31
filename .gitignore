@@ -23,3 +23,6 @@ runs/
 MUJOCO_LOG.TXT
 
 .DS_Store
+
+# trial videos are too large for git: their fingerprints are in the records, publish the files with a release
+results/**/*.mp4

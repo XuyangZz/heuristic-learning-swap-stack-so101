@@ -218,8 +218,8 @@ def picture(robot: Robot, name: str, task: dict, lay: dict, image) -> np.ndarray
     def shape(points, z, text, colour=(0, 230, 255)):
         outline = pixels(points, z)
         cv2.polylines(img, [outline], True, colour, 3, cv2.LINE_AA)
-        x, y = outline.max(0)
-        cv2.putText(img, text, (int(x) + 6, int(y) + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.8, colour, 2, cv2.LINE_AA)
+        x, y = outline.min(0)
+        cv2.putText(img, text, (int(x), int(y) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, colour, 2, cv2.LINE_AA)
 
     def square(centre, long, wide, yaw):
         a = np.radians(yaw)
@@ -383,7 +383,7 @@ def go(a):
     name, task = plan["task"], load_yaml(f"config/tasks/{plan['task']}.yaml")
     robot, table, real = real_robot(name)
     if not real:
-        print("note: the service is simulated")
+        print("note: the service is simulated; this does not count as a real-arm result")
     if real and name == "slot_swap" and not task["wrist_checked"]:
         task["wrist_sides"] = [1]
     robot.start()
@@ -395,7 +395,7 @@ def go(a):
         raise SystemExit("not started, the layout differs from the plan:\n  " + "\n  ".join(wrong))
     place = folder / f"{i:02d}"
     line = {"trial": i, "started": datetime.now().isoformat(timespec="seconds"), "judged_by": "person", "placed": seen,
-            "program": "broke off", "success": None, "error": None, "note": ""}
+            "program": "broke off", "success": None, "error": None, "note": "", "real_arm": bool(real)}
     done.append(line)
     write_rows(folder, "real", done)                        # from here on the trial counts, whatever happens
     record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, table=table, sim=not real, trial=i, plan=folder.name)
@@ -440,7 +440,8 @@ def report_text(folder: Path, plan: dict) -> str:
            f"- Criterion, fixed before the first trial: {plan['criterion']}",
            f"- Code: commit `{plan['commit']}`; layouts drawn with seed {plan['seed']} ({plan['created']})",
            f"- Decisions: {plan['decisions']}",
-           f"- Real arm: **{score(real)}**{'' if len(real) == plan['n'] or not real else f', {plan['n'] - len(real)} trials still to run'}",
+           f"- Real arm: **{score(real)}**{'' if len(real) == plan['n'] or not real else f', {plan['n'] - len(real)} trials still to run'}"
+           + ("" if all(d.get("real_arm", True) for d in real) else " (NOT the real arm: a simulated service was used)"),
            f"- Simulation, same layouts: {score(sim)}",
            *([f"- Real batches of this code before this one: {len(earlier)}" + (" (so this is the first try of this version on the arm)" if not earlier else "")] if real else []),
            "", "| # | simulation | real arm | program said | s | note |", "|---|---|---|---|---|---|"]

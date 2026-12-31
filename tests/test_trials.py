@@ -1,0 +1,61 @@
+"""The scored trials: layouts the arm can do, a plan that is followed, every trial on record."""
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from gso101.config import load_yaml
+from tools import trials
+
+
+@pytest.mark.parametrize("name", list(trials.CRITERIA))
+def test_layouts_are_drawn_from_the_seed_and_apart(name):
+    robot, table = trials.planning_robot(sim=True)
+    task = load_yaml(f"config/tasks/{name}.yaml")
+    layouts = trials.draw_layouts(name, 3, 5, robot, task)
+    assert table is None and layouts == trials.draw_layouts(name, 3, 5, robot, task)
+    assert layouts != trials.draw_layouts(name, 3, 6, robot, task)
+    for lay in layouts:
+        spots = [np.array(v) for k, v in lay.items() if k in ("cube", "plate", "box", "peg", "flat", "tall")]
+        assert all(np.hypot(*(a - b)) > 50 for i, a in enumerate(spots) for b in spots[:i])
+
+
+def test_a_wrong_layout_is_refused_with_how_to_move_it():
+    planned = {"cube": [200.0, 50.0], "yaw": 0.0, "plate": [200.0, -100.0]}
+    seen = {"cube": [230.0, 40.0], "yaw": 40.0, "plate": None}
+    said = trials.differences("cube_plate", planned, seen)
+    assert said[0] == "the cube is 32 mm off: move it 30 mm towards the base and 10 mm to the arm's left"
+    assert "the plate is not seen" in said and "turn the cube as drawn" in said
+    assert trials.differences("cube_plate", planned, {"cube": [205.0, 55.0], "yaw": 89.0, "plate": [195.0, -96.0]}) == []
+    assert trials.differences("ring_stack", {"peg": [200, 0], "flat": [180, 80], "tall": [180, -80]},
+                              {"peg": [200, 0], "flat": [180, 80], "tall": [180, -80], "on": ["flat"]}) == ["take the rings off the post"]
+
+
+def test_the_report_counts_every_trial_and_marks_the_first_try(tmp_path):
+    plan = {"task": "cube_plate", "n": 3, "seed": 1, "created": "t", "commit": "abc", "criterion": "c", "decisions": "rules"}
+    folder = tmp_path / "20260101_000000_cube_plate"
+    folder.mkdir()
+    (folder / "plan.json").write_text(json.dumps(plan))
+    trials.write_rows(folder, "sim", [{"trial": i, "success": True} for i in (1, 2, 3)])
+    trials.write_rows(folder, "real", [{"trial": 1, "success": True, "program": "done"},
+                                       {"trial": 2, "success": False, "program": "done", "note": "cube on the rim", "error": None},
+                                       {"trial": 3, "success": None, "program": "done"}])
+    text = trials.report_text(folder, plan)
+    assert "**1 of 2 (50 %)**, 1 trials still to run" in text and "3 of 3 (100 %)" in text
+    assert "cube on the rim" in text and "first try of this version" in text
+
+
+def test_a_trial_in_simulation_is_recorded(tmp_path):
+    folder = tmp_path / "plan"
+    folder.mkdir()
+    robot, _ = trials.planning_robot(sim=True)
+    plan = {"task": "cube_plate", "n": 1, "commit": None,
+            "layouts": trials.draw_layouts("cube_plate", 1, 7, robot, load_yaml("config/tasks/cube_plate.yaml"))}
+    (folder / "plan.json").write_text(json.dumps(plan))
+    trials.run_sim(SimpleNamespace(folder=str(folder), allow_changes=True))
+    line = trials.rows(folder, "sim")[0]
+    assert line["success"] and line["check_would_refuse"] == [] and line["judged_by"] == "simulator"
+    assert json.loads((folder / "sim_01" / "run.json").read_text())["brain"] == "local"
+    with pytest.raises(SystemExit, match="not the version in the plan"):
+        trials.check_frozen({"commit": "0" * 40})
