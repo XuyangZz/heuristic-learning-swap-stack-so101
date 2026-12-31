@@ -25,24 +25,27 @@ objects all have to be calibrated or measured first. Write-ups with videos:
 ## Status and known gaps
 
 The numbers above come from the authors' code before it was prepared for release. This release has been run on a real
-arm on one night (December 29–30, 2026, the authors' desk):
+arm on two evenings (December 29 and 30, 2026, the authors' desk):
 
 | Task | Result with this code |
 |---|---|
 | 1 · `cube_plate` | succeeded once with Gemini, after recalibrating a camera that had been moved |
 | 2 · `slot_swap` | 4 of 4 swaps (3 rule-based, 1 Gemini) |
-| 3 · `ring_stack` | each ring went onto the post once, after repairs on the spot; not yet run from start to end as written here |
+| 3 · `ring_stack` | second evening, after `check_wrist.py` and `--practice aim`: both rings on at the first try (one run). Aimed 6 mm off on purpose, the post tipped the tall ring about 15°; it was set down, one regrip closed on nothing, and it went on at the next try |
 | `anything` | not run |
+
+These are a few runs each, not success rates; see [Scored trials](#scored-trials).
 
 Known gaps:
 
-- **The fix for the held ring has not run on the arm.** That night a level tall ring was taken for a crooked one, because
-  the wrist calibration is a few degrees off near the fingers, and was put back on the table. The program now corrects
-  the camera at every grip; this is checked in simulation and on recorded pictures only.
-- **Photo and arm can differ by several mm** (6 mm on one side of the desk that night), enough to miss a grip.
-  `tools/check_wrist.py` shows it; whether `--practice aim` then removes it has not been checked with this code.
+- **Feeling for the hole with the ring resting on the post has never been triggered on the arm**; it is checked in
+  simulation only.
+- **Regripping a ring that was just set down can miss**: it slides several mm as the fingers open and is then gripped
+  where it was put.
+- **Photo and arm can differ by several mm** (6 mm on one side of the desk the first evening), enough to miss a grip.
+  `tools/check_wrist.py` shows it and `--practice aim` corrects it (on the arm: 0.8 mm left afterwards).
 - **Tall things in the overhead photo.** Sheets lying flat cannot pin down the lens centre; it came out 31 px off, and a
-  correct stack on the post was read as "wrong order".
+  correct stack on the post is read as "wrong order" (both evenings).
 - Task 2 often says the wrist camera cannot see the box clearly (3 of 4 swaps); it then relies on the overhead photo,
   which worked.
 - Gemini can misread a photo (once it took the post with the flat ring for empty); the program then asks for a person.
