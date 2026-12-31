@@ -68,7 +68,7 @@ def record(robot, poses=POSES, say=print) -> Shots:
 
 # ---- close to the desk ----
 # As POSES. Leaning, the fingers show from above; upright is how the hand takes things near the arm.
-# On the real arm (31 December 2026, against 19 placements of a cube) the poses in the air alone left the fingers 3.5 mm off on average, with these it was 2.1; calibrated by hand 2.5.
+# On the real arm (31 December 2026, against 19 placements of a cube) the poses in the air alone left the fingers 3.5 mm off on average, with these 2.1 and 2.2 (two runs); calibrated by hand 2.5.
 LEANING = tuple((r, b, h, lean, 90) for r, h, lean in ((200, 24, 30), (240, 26, 45), (285, 26, 45)) for b in range(-45, 46, 15))
 UPRIGHT = tuple((r, b, 16, 0, turn) for i, r in enumerate((165, 195, 225)) for b, turn in zip(range(-45, 46, 15), ((0, 75, -75) * 3)[i:]))
 SO_MANY = 8, 6                              # leaning, upright. Which ones hardly matters, as long as they lie far apart
