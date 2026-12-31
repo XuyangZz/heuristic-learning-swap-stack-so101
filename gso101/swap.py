@@ -54,6 +54,8 @@ TOUCH = 1.0             # while inserting, the hand suddenly lagging the command
 WIDER = 12.0            # after pressing on the bar the fingers open wider next time, up to this many mm beside it
 BUMP = 1.2              # while reaching to grip, a sudden extra lag this large (mm) means it presses on something: stop. The base lifts at about 2.7 N, and once lifted a contact cannot be seen
 SPOTS = (0.0, 0.0, 1.0, -1.0)   # offset across the slot on each insertion (mm). Look again first each time; if two tries fail the measurement may be biased, so try a little to each side
+BLIND = (0.0, 1.2, -1.2, 0.0)   # the same when the wrist camera does not show the slot: go by where the hand felt it, then a little to each side, and last where the photo puts it
+STAYED = (10.0, 6.0)    # a new photo shows the box within this far (mm, degrees) of where the hand left it: it has not moved, that is how far off the photo is. Carried off by the bar it would be farther
 ABOVE = 5.0             # move sideways with the bottom of the bar this far (mm) above the top of the box
 HOVER = 3.0             # stop this high (mm) above the slot mouth to look down
 CROSS = 0.2             # the arc dropping into the mouth is exactly on target this far (mm) below the mouth plane
@@ -118,6 +120,7 @@ class Swapper:
         self.ahead = False                      # the last photo was taken with the hand up straight ahead: a bit of the arm shows beside the area counted as hidden
         self.guided = self.askew = False        # the last grip went by the wrist camera; that led a finger onto the bar, so from now on only the photo counts
         self.sighted: list[float] | None = None         # how far off the photo was as seen by the wrist camera before gripping: mm forward, mm left, degrees; logged too
+        self.photo_off: tuple | None = None     # the same as felt by the hand after pulling the bar out, once a photo was taken since
         self.left_at = None                     # where it last let go: (middle of the bar, closing direction)
         self.facing: float | None = None        # heading of the box when last seen or dragged, so the slots keep their names, see slots.look_at_box
 
@@ -288,7 +291,7 @@ class Swapper:
         self._take(view, to)
         lowest, self.sunk, self.seen, self.rock = np.inf, [], [], []
         for turn in range(1, ROUNDS + 1):
-            home = self._draw(view, lowest)
+            home, self.photo_off = self._draw(view, lowest), None
             lowest = home.height                                    # put back it may not go fully down; the lowest reading counts
             self.seats = {view.bar: home, to: replace(home, xy=home.xy + home.across * self.geo.pitch * (1 if to == "left" else -1))}
             if until == "shift":
@@ -564,18 +567,20 @@ class Swapper:
         if self._up() < ABOVE - 2:                  # the bar is still in a slot or resting on the box top: lift straight up before moving across
             self._lift(self.seats[side])
         for n, off in enumerate(SPOTS):
-            self.tries = n
+            self.tries, clear, felt = n, False, None
             if n:
                 self.say(f"not in (the hand sank only {self.sunk[-1]} mm); lifting to look again before retrying")
                 self._lift(self.seats[side])
-                if self.mark is None:                                       # the wrist camera is no use, so move aside and look again with the overhead camera
-                    self._look_again(side)
-            self._aim(self.seats[side], off)
-            if not self._glance(side) and self.mark is not None:            # looking down from above the mouth, the box is not underneath: it was carried away; move aside and find it again
-                self._look_again(side)
+            if self.mark is not None:
                 self._aim(self.seats[side], off)
-                self._glance(side)
-            self._adjust(self.seats[side], off)                             # correct according to what was just seen
+                clear = self._glance(side)
+            elif not n:                                                     # nothing to see: go by where the hand felt the slot
+                self._aim(self.seats[side])
+            if not clear and (n or self.mark is not None):                  # missed, or looking down from above the mouth the box is not where it should be: move aside and see whether it was carried away
+                felt = self._look_again(side, missed=n)
+                self._aim(self.seats[side], BLIND[n])
+                clear = self.mark is not None and self._glance(side)
+            self._adjust(self.seats[side], off if clear else BLIND[n])      # correct according to what was just seen
             seat, flat = self.seats[side], self._top()
             deep = self._drop(seat)
             self.sunk.append(round(float(deep), 1))
@@ -586,6 +591,8 @@ class Swapper:
                 return True
         self._still_held("inserting")
         self._lift(self.seats[side])
+        if felt and not clear:                                              # the last try went by the photo: back to where the hand felt the slots
+            self.seats = felt
         return False
 
     def _top(self, since: float = 0.0):
@@ -692,19 +699,36 @@ class Swapper:
         self.seats = {s: replace(old, xy=old.xy + move) for s, old in self.seats.items()}
         return True
 
-    def _look_again(self, side: str):
-        """Move aside holding the bar, take another photo, update both slot positions from it, and come back above the slot on side. If the box cannot be seen, keep the computed positions."""
-        robot = self.robot
+    def _look_again(self, side: str, missed: int = 0) -> dict[str, Seat]:
+        """Move aside holding the bar, take another photo, update both slot positions from it, and come back above the slot on side. If the box cannot be seen, keep the computed positions.
+
+        The hand felt where the slots are to a mm or two when it pulled the bar out; the photo is off by several. So as long as the box still stands where it was left, the photo only says that it does,
+        and from then on how far it has been pushed. After a miss the hand's reckoning is in doubt: along the slot, where a few mm do not matter, go half way towards the photo; when nothing else has worked
+        take the photo at its word, corrected by what the wrist camera saw before gripping. Returns the positions by the hand's reckoning, for the way back to the other slot.
+        (2026-12-31, simulation, photo 4 mm off, no look above the slot: going by the photo right away 11 of 48 went in and the bar stayed in the hand; going by the hand 47.)
+        """
+        robot, felt = self.robot, self.seats
         self._lift(self.seats[side])
         self._carry(self._turn_away)
         view = self._find_box(robot.snap(self.shadow()))
         if view is not None:
-            a = np.radians(view.yaw_deg)
-            left = np.array([-np.sin(a), np.cos(a)])
-            self.seats = {s: replace(old, xy=np.asarray(view.xy_mm, float) + left * self.geo.y(s), yaw_deg=view.yaw_deg + 90, left=left)
-                          for s, old in self.seats.items()}
+            seat, centre = self.seats[side], np.asarray(view.xy_mm, float)
+
+            def shifted(off, turn) -> dict[str, Seat]:
+                yaw = np.radians(view.yaw_deg + turn)
+                left = np.array([-np.sin(yaw), np.cos(yaw)])
+                return {s: replace(old, xy=centre + off + left * self.geo.y(s), yaw_deg=view.yaw_deg + turn + 90, left=left) for s, old in self.seats.items()}
+
+            off, turn = seat.xy - seat.across * self.geo.y(side) - centre, (seat.yaw_deg - view.yaw_deg) % 180 - 90
+            if self.photo_off is None and np.hypot(*off) < STAYED[0] and abs(turn) < STAYED[1]:
+                self.photo_off = off, turn
+            seen = (np.array(self.sighted[:2]), self.sighted[2]) if self.sighted else (np.zeros(2), 0.0)
+            off, turn = self.photo_off or seen
+            felt = shifted(off, turn)
+            self.seats = shifted(*seen) if missed >= len(SPOTS) - 1 else shifted(off - seat.along * (off @ seat.along) / 2, turn) if missed and self.photo_off else felt
         seat = self.seats[side]
         self._carry(lambda: robot._go(self._approach(self._solve(seat.xy, robot.travel, seat.yaw_deg, self.above, lean=seat.lean_deg), self.local), tol=NEAR_DEG))
+        return felt
 
     def _carry(self, go):
         """Travel a stretch holding the bar. It hangs below the hand, so lift higher to pass over the box; if the box is far and that height cannot be reached, travel at the usual height."""

@@ -234,13 +234,18 @@ def put_down(hand, to, on=(), peg=None) -> bool:
     """Put the held ring on the table at to and let go. If the post came along on the ring, lower it gently, let go on touching the table and return False. peg is where the post should stay."""
     to = np.asarray(to, float)
     hand._travel(hand.robot._hover_path(hand._reach(to, hand.robot.travel, hand.held), hand.held))
-    if hand._hangs(on) or peg is not None and hand._gone(peg):
+    hangs = hand._hangs(on) or peg is not None and hand._gone(peg)
+    if not hangs:
+        try:
+            hand._down_to(to)
+        except SkillError as exc:                       # it looks once more before going down, and in simulation it often sees only then that the post came along
+            if exc.code != "hanging":
+                raise
+            hangs = True
+    if hangs:
         hand._move(to, max(0.5, hand.robot.rig["workspace"]["tip_min_mm"] + 1.0 - hand.robot.holding["tip_mm"]))
-        hand._release()
-        return False
-    hand._down_to(to)
     hand._release()
-    return True
+    return not hangs
 
 
 def take_off(hand, view: PartsView, to, press: bool = False) -> str:

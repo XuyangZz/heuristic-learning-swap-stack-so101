@@ -53,8 +53,8 @@ Known gaps:
   of the wrist camera before gripping, so calibrate that camera; if it has none or was knocked, it tries a little to each side.
 - **Tall things in the overhead photo.** Sheets lying flat cannot pin down the lens centre; it came out 31 px off, and a
   correct stack on the post is read as "wrong order" (both evenings).
-- Task 2 often says the wrist camera cannot see the box clearly (3 of 4 swaps); it then relies on the overhead photo,
-  which worked.
+- Task 2 often says the wrist camera cannot see the box clearly (3 of 4 swaps, later 3 of 10); it then goes by where the hand
+  felt the slot when it pulled the bar out, and that worked every time.
 - Gemini can misread a photo (once it took the post with the flat ring for empty); the program then asks for a person.
 - The servo and camera drivers were rewritten for this release and have run on the authors' arm only.
 - **Reaching past about 28 cm** (the hand leaning, [below](#reaching-farther-optional)) is off by default. The arm
