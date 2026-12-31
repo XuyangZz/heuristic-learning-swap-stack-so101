@@ -277,7 +277,7 @@ def _spot(r, bearing):
     return float(38.8353 + r * np.cos(np.radians(bearing))), float(r * np.sin(np.radians(bearing)))
 
 
-def _done_into_the_plate(bench, task, monkeypatch, cube, plate, yaw):
+def _done_into_the_plate(bench, task, monkeypatch, cube, plate, yaw, within=35):
     world, robot = bench
     _reaching_far(monkeypatch, robot)
     world.set_cube(*cube, yaw)
@@ -285,12 +285,35 @@ def _done_into_the_plate(bench, task, monkeypatch, cube, plate, yaw):
     said = []
     assert Runner(robot, LocalBrain(), task, say=said.append).run() == "done", said[-3:]
     x, y, z, _ = world.body_xy_yaw()
-    assert np.hypot(x - plate[0], y - plate[1]) < 35 and z < 40        # within the plate's flat bottom
+    assert np.hypot(x - plate[0], y - plate[1]) < within and z < 40        # within the plate's flat bottom
 
 
-def test_a_far_cube_goes_into_a_near_plate(bench, task, monkeypatch):
-    """Far out the hand leans a lot, near the arm it is upright: the cube is let go tilted and settles flat in the plate."""
-    _done_into_the_plate(bench, task, monkeypatch, _spot(395, 5), _spot(152, -56), 37)
+@pytest.mark.parametrize("cube, plate, yaw", [((395, 5), (152, -56), 37), ((384, 24), (190, -35), -30), ((380, -20), (321, 42), 10)], ids=["beside the arm", "near", "half way"])
+def test_a_far_cube_lands_in_the_middle_of_a_nearer_plate(bench, task, monkeypatch, cube, plate, yaw):
+    """Far out the hand leans a lot, near the arm hardly: the cube is let go tilted and settles flat in the plate. Pressed down as if it were level it was stood on its edge, fell to either
+    side and lay up to 35 mm off the middle; lifted away by the shoulder alone near the arm, the finger took it along."""
+    _done_into_the_plate(bench, task, monkeypatch, _spot(*cube), _spot(*plate), yaw, within=12)
+
+
+def test_the_shoulder_alone_lifts_the_leaning_hand_only_far_out(bench, task, monkeypatch):
+    """Near the arm that would carry the fingers 3 cm along the desk."""
+    from gso101.kinematics import grasp_point
+    _, robot = bench
+    _reaching_far(monkeypatch, robot)
+    local = grasp_point(29)
+    for r, steps in ((170, True), (200, True), (300, False), (370, False)):
+        lean = 30.0 if r < 340 else 45.0
+        hover, down, *_ = robot._posture(np.array(_spot(r, 10)), 8.0, local, [], lean, 29.0)
+        assert (len(down) > 1) == steps, r
+        along = np.hypot(*(robot.kin.point(hover, local) - robot.kin.point(down[-1], local))[:2])
+        assert along < (3 if steps else 22) and len(robot._up(down[-1], _spot(r, 10), local, 29.0, lean)) == len(down)
+
+
+def test_a_box_is_put_down_at_nearly_the_lean_it_was_taken_with(bench, monkeypatch):
+    _, robot = bench
+    _reaching_far(monkeypatch, robot)
+    assert robot._lean_order(45.0, drop=True)[:3] == [30.0, 45.0, 60.0] and robot._lean_order(0.0, drop=True)[:2] == [0.0, 15.0]
+    assert set(robot._lean_order(45.0, drop=True)) == set(robot._leans()) and robot._lean_order(45.0, drop=False) == [15.0, 30.0, 45.0, 60.0, 70.0]
 
 
 @pytest.mark.parametrize("off", [-40, 0, 25, 44], ids=lambda v: f"{v} degrees off straight")

@@ -1,6 +1,8 @@
 import json
 import subprocess
 
+import numpy as np
+
 from gso101 import record
 
 
@@ -66,3 +68,15 @@ def test_measured_sizes_can_be_declared_without_touching_the_task_file():
     assert not sizes_measured("cube_plate", {"measured": False}, {})
     assert sizes_measured("cube_plate", {"measured": False}, {"measured_tasks": ["cube_plate"]})
     assert sizes_measured("cube_plate", {"measured": True}, {})
+
+
+def test_the_joints_of_a_run_are_kept_and_never_in_its_way(bench, tmp_path, capsys):
+    _, robot = bench
+    robot.start()
+    with record.Joints(robot.arm, tmp_path):
+        robot.ready()
+    log = np.load(tmp_path / "joints.npz")["log"]
+    assert log.shape[1] == 25 and 0 <= log[0, 0] < 0.05 and np.allclose(np.diff(log[:, 0]), 0.02, atol=1e-3) and np.allclose(log[-1, 7:12], robot.arm.measured[:5], atol=0.2)
+    with record.Joints(object(), tmp_path / "nowhere"):                 # an older service, a full disk: said, not raised
+        pass
+    assert "could not keep" in capsys.readouterr().out

@@ -217,7 +217,7 @@ def test_the_harder_simulation_is_recorded_on_its_own(tmp_path, monkeypatch):
     for harder in (False, True):
         trials.run_sim(SimpleNamespace(folder=str(tmp_path), allow_changes=True, harder=harder))
     text = trials.report_text(tmp_path, plan)
-    assert "same layouts: 2 of 2" in text and "stickier joints): 1 of 2" in text and "| yes, 32 s | **no**, 32 s | – |" in text and "harder: SkillError: missed" in text
+    assert "same layouts: 2 of 2" in text and "the real arm's): 1 of 2" in text and "| yes, 32 s | **no**, 32 s | – |" in text and "harder: SkillError: missed" in text
 
 
 def test_a_trial_in_simulation_is_recorded(tmp_path, monkeypatch):

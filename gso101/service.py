@@ -15,6 +15,7 @@ import os
 import signal
 import sys
 import threading
+from datetime import datetime
 from multiprocessing.connection import Client, Listener
 
 import cv2
@@ -24,7 +25,7 @@ from .config import NOMINAL_CALIBRATION, ROOT, MissingSetting, joint_limits, loa
 from .motion import Executor, MotionFault, MoveResult
 
 SOCKET = str(ROOT / "runs" / "arm.sock")
-CALLS = {"state", "follow", "settle", "glide", "grip", "regrip", "relax", "comply", "hold", "frame", "jpeg", "now", "idle", "health", "release", "stop", "info", "scene", "trail"}
+CALLS = {"state", "follow", "settle", "glide", "reach", "grip", "regrip", "relax", "comply", "hold", "frame", "jpeg", "now", "idle", "health", "release", "stop", "info", "scene", "trail", "log"}
 
 
 class Service:
@@ -61,6 +62,10 @@ class Service:
         self._need_motion()
         return self.arm.glide(*a)
 
+    def reach(self, *a):
+        self._need_motion()
+        return self.arm.reach(*a)
+
     def grip(self, *a):
         self._need_motion()
         return self.arm.grip(*a)
@@ -96,6 +101,9 @@ class Service:
 
     def trail(self, since):
         return self.arm.trail(since)
+
+    def log(self, since):
+        return self.arm.log(since)
 
     def health(self):
         return self.backend.health() if hasattr(self.backend, "health") else {}
@@ -136,7 +144,18 @@ class Service:
                         raise ValueError(f"no such command {name}")
                     conn.send(("ok", getattr(self, name)(*args)))
                 except Exception as exc:
+                    if isinstance(exc, MotionFault):
+                        self._keep_log()
                     conn.send(("error", type(exc).__name__, str(exc)))
+
+    def _keep_log(self):
+        """After a fault, keep what the joints did in the last minutes (runs/fault_<time>.npy, see Executor.log). A film alone does not show why."""
+        try:
+            path = ROOT / "runs" / f"fault_{datetime.now():%Y%m%d_%H%M%S}.npy"
+            np.save(path, self.arm.log(0.0))
+            print(f"motion fault; what the joints did is in {path.name}", flush=True)
+        except Exception as exc:                # keeping a record must never get in the way
+            print(f"could not keep the record of a fault: {exc}", flush=True)
 
     def run(self, path=SOCKET):
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -198,6 +217,9 @@ class RemoteArm:
 
     def glide(self, path_deg, speed_scale=0.2, firm=2.2, press=None, feel=None, tight=()) -> MoveResult:
         return self._call("glide", np.asarray(path_deg, float), float(speed_scale), float(firm), press, feel, tuple(tight))
+
+    def reach(self, path_deg, speed_scale=0.5, firm=3.5) -> MoveResult:
+        return self._call("reach", np.asarray(path_deg, float), float(speed_scale), float(firm))
 
     def grip(self, target_pct, speed_scale=1.0) -> MoveResult:
         return self._call("grip", float(target_pct), float(speed_scale))

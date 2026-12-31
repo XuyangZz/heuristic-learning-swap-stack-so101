@@ -69,9 +69,9 @@ APART = 70.0                        # middles of the post and the rings at least
 BESIDE = 55.0                       # the middle of the cube at least this far outside the plate's rim, mm: the open fingers come down around it
 ELSEWHERE = 30.0                    # an overhead camera this many mm from where the plan has it is another desk's, or was moved
 SPACED = 0.6                        # two spots drawn for the same thing are at least this far apart, in widths of a piece (see spread)
-# sim --harder: a gripper that tires, a clamped base that gives a little, stickier joints (sim/world.py); besides, for every layout anew, weights and friction at random, the photo PHOTO_OFF mm
+# sim --harder: a gripper that tires, a clamped base that gives a little, joints as sticky as recorded on the real arm (sim/world.py); besides, for every layout anew, weights and friction at random, the photo PHOTO_OFF mm
 # off in some direction and, where it is used, the wrist camera about EYE_OFF degrees askew
-HARDER, PHOTO_OFF, EYE_OFF = dict(grip_torque=0.35, base_give=0.2, friction_scale=1.15), 2.5, 1.2
+HARDER, PHOTO_OFF, EYE_OFF = dict(grip_torque=0.35, base_give=0.2, stiff=0.29), 2.5, 1.2
 MAIN = {"cube_plate": "cube", "slot_swap": "box", "ring_stack": "peg"}          # the side this thing is on is the side of the layout
 
 
@@ -859,7 +859,7 @@ def go(a):
     record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, table=table, sim=not real, trial=i, plan=folder.name)
     start, sys.stdout = time.monotonic(), _Mute(sys.stdout)
     try:
-        with Film(place) if real else _no_film():
+        with Film(place) if real else _no_film(), record.Joints(robot.arm, place):
             line["program"] = attempt(robot, name, task, place)
     except Exception as exc:
         line["error"] = f"{type(exc).__name__}: {exc}"
@@ -901,7 +901,7 @@ def report_text(folder: Path, plan: dict) -> str:
            f"- Real arm: **{score(real)}**{'' if len(real) == plan['n'] or not real else f', {plan['n'] - len(real)} trials still to run'}"
            + ("" if all(d.get("real_arm", True) for d in real) else " (NOT the real arm: a simulated service was used)"),
            f"- Simulation, same layouts: {score(sim)}",
-           *([f"- Simulation, same layouts, harder (weights and friction at random, photo {PHOTO_OFF} mm off, a gripper that tires, a base that gives, stickier joints): {score(hard)}"] if hard else []),
+           *([f"- Simulation, same layouts, harder (weights and friction at random, photo {PHOTO_OFF} mm off, a gripper that tires, a base that gives, joints as sticky as the real arm's): {score(hard)}"] if hard else []),
            *([f"- Calibration files used on the arm: {', '.join(sorted(used))}" + (" (it changed during the batch)" if len(used) > 1 else "")]
              if (used := {d["calibration"] for d in real if d.get("calibration")}) else []),
            *([f"- Real batches of this code before this one: {len(earlier)}" + (" (so this is the first try of this version on the arm)" if not earlier else "")] if real else []),
@@ -938,7 +938,7 @@ def main():
             s.add_argument("--photo", help="draw on this picture from the overhead camera instead of taking one")
         if name == "sim":
             s.add_argument("--jobs", type=int, default=1, help="this many layouts at the same time (each needs about 2 GB)")
-            s.add_argument("--harder", action="store_true", help="closer to a real arm: weights and friction at random, the photo a bit off, a gripper that tires, a base that gives, stickier joints; recorded on its own")
+            s.add_argument("--harder", action="store_true", help="closer to a real arm: weights and friction at random, the photo a bit off, a gripper that tires, a base that gives, joints as sticky as the real arm's; recorded on its own")
             s.add_argument("--allow-changes", action="store_true", help="development only")
         if name == "judge":
             s.add_argument("verdict", choices=["yes", "no"])

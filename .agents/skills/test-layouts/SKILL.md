@@ -80,7 +80,7 @@ uv run python tools/trials.py report results/<folder>
 ```
 
 The first is the friendly simulation: everything weighs and slides as expected. `--harder` draws weights and friction at random,
-puts the photo 2.5 mm off, and lets the gripper tire, the base give a little and the joints stick; report both. For their own desk
+puts the photo 2.5 mm off, and lets the gripper tire, the base give a little and the joints stick as they did on the authors' arm; report both. For their own desk
 the simulated camera hangs where theirs does. A failure here is worth knowing; it is no reason to draw again. Commit
 `sim.jsonl`, `sim_harder.jsonl` and `report.md` with the plan: they are the record.
 

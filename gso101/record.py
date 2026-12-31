@@ -10,6 +10,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
+
 from .config import ROOT
 
 RECORDS = "results/"            # where scored trials are written: their own files do not count as changes to the code
@@ -93,3 +95,27 @@ def write(folder, **what) -> dict:
     data = describe(**what)
     (folder / "run.json").write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     return data
+
+
+class Joints:
+    """Keeps what every joint was told and what it did during a real run, joints.npz in the run folder: 50 rows a second, at most the last five minutes, columns as in motion.Executor.log
+    with the time from the start of the run. The film shows that something shook or lashed out, this shows why. It never gets in the way of the run."""
+
+    def __init__(self, arm, folder):
+        self.arm, self.path, self.start = arm, Path(folder) / "joints.npz", None
+
+    def __enter__(self):
+        try:
+            self.start = float(self.arm.now())
+        except Exception:                               # a service from before this existed, say
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            rows = np.array(self.arm.log(self.start))
+            rows[:, 0] -= self.start
+            np.savez_compressed(self.path, log=rows.astype(np.float32))
+        except Exception as problem:
+            print(f"  could not keep the record of the joints: {problem}")
+        return False

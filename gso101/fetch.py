@@ -23,7 +23,7 @@ import numpy as np
 
 from .kinematics import Unreachable, grasp_point
 from .safety import SafetyError, densify
-from .skills import FAR_DEG, FIRM, OUT_SPEED, PAD_MM, SkillError
+from .skills import FIRM, PAD_MM, SkillError
 from .slots import BoxView, at, other, polar, turned
 
 LEANS = tuple(float(v) for v in range(10, 76, 5))       # degrees outwards, the least that will do
@@ -76,6 +76,8 @@ class Tow:
     def solve(self, xy, height, lean, local, seed=None):
         """Without a seed, of the postures that do it the one farthest from the ends of the joints: from one at the very end of the elbow there was no way on with the bar in the hand."""
         b, limits, best = polar(xy)[1], self.kin.limits[1:4], None
+        if self.robot._too_far(xy, height, lean):
+            raise Unreachable("too far")
         for s in [np.asarray(seed, float)[:5] + n for n in NUDGES] if seed is not None else [(-b, *v, WRIST) for v in SEEDS]:
             try:
                 q = self.robot._solve(xy, height, local, b + 90.0, seed_deg=s, near=True, lean_deg=lean, max_tilt_deg=3.0)
@@ -91,6 +93,15 @@ class Tow:
         if best is None:
             raise Unreachable("no posture")
         return best[1]
+
+    def descent(self, xy, height, lean, local, b, gap: float) -> tuple:
+        """(above xy, the way down from there). Leaning, only the shoulder moves, see Robot._raised."""
+        robot = self.robot
+        if not lean:
+            hover = self.solve(xy, robot.travel, lean, local)
+            return hover, robot._vertical(hover, xy, robot.travel, height, local, b + 90.0, lean)
+        low = self.solve(xy, height, lean, local)
+        return robot._raised(low, gap), [low]
 
     def line(self, q, stops, height, lean, local) -> list:
         """Through stops (distance, bearing), swinging round the axis, at one height with one lean, the closing direction straight across all the way. The first stop is where q is."""
@@ -131,8 +142,7 @@ class Tow:
             start = r + handle.shift + (handle.top - height) / 2 * np.tan(np.radians(lean)), b                       # the slanting pads cross the middle of what sticks out, not its top edge
             spot = at(*start)
             try:
-                hover = self.solve(spot, robot.travel, lean, local)
-                down = robot._vertical(hover, spot, robot.travel, height, local, b + 90.0, lean)
+                hover, down = self.descent(spot, height, lean, local, b, handle.width + 2 * handle.room)
                 low = self.solve(spot, height + handle.up, lean, held, down[-1])
             except Unreachable:
                 continue
@@ -184,13 +194,13 @@ class Tow:
         if self.gap_on_way(self.kin.point(robot._ref()[:5], local)[:2], way.handle.xy) < self.sweep:
             try:
                 robot.travel = self.high
-                path = robot._hover_path(self.solve(self.kin.point(way.hover, local)[:2], self.high, way.lean, local), local, way.lean) + [way.hover]
+                high = robot._raised(way.hover, robot._gap(), self.high) if way.lean else self.solve(self.kin.point(way.hover, local)[:2], self.high, way.lean, local)
+                path = robot._hover_path(high, local, way.lean) + [way.hover]
             except Unreachable:                                     # too far out to pass that high
                 pass
             finally:
                 robot.travel = usual
-        robot._glide(path or robot._hover_path(way.hover, local, way.lean), OUT_SPEED)
-        self.arm.settle(way.hover, FAR_DEG, 2.0)
+        robot._reach(path or robot._hover_path(way.hover, local, way.lean))
 
     def take(self, way: Way, fits) -> float:
         """Go there, down, and close. fits(gap) says which width it now holds, or None if it is not the thing. Returns that width. Raises SkillError, open and up again, if it missed."""
@@ -239,7 +249,7 @@ class Tow:
         if path is None:                                            # nothing has moved: just let go
             self.leave(held, wide, way.lean)
             raise SkillError("path", f"no path for bringing it nearer: {why}")
-        status = self.arm.glide(path[1:], SPEED, FIRM).status
+        status = self.arm.reach(path[1:], SPEED, FIRM).status              # also with the hand hardly leaning: at 28 cm the base joint is already hard to turn
         still, end = robot._gap() > width - 3.5, robot._ref()[:5].copy()
         self.leave(held, wide, way.lean)
         if not still:
@@ -253,7 +263,8 @@ class Tow:
         self.arm.grip(wide, 0.4)
         q = robot._ref()[:5]
         p = self.kin.point(q, held)
-        robot._glide(robot._vertical(q, p[:2], float(p[2] - robot.env.surface.z(p[0], p[1])), robot.travel, held, self.kin.jaw_yaw_deg(q), lean), 0.5)
+        robot._glide(robot._up(q, p[:2], held, robot._gap(), lean) if lean else
+                     robot._vertical(q, p[:2], float(p[2] - robot.env.surface.z(p[0], p[1])), robot.travel, held, self.kin.jaw_yaw_deg(q), lean), 0.5)
 
 
 def side_of(b: float) -> str:
@@ -366,8 +377,7 @@ class BoxFetch(Tow):
                 height = TIP_UP + PAD_MM * np.sin(np.radians(lean))
                 stops = [polar(spot(v)) for v in (0.0, BEFORE + push, BEFORE + push - 6.0)]
                 try:
-                    hover = self.solve(spot(0.0), robot.travel, lean, local)
-                    down = robot._vertical(hover, spot(0.0), robot.travel, height, local, stops[0][1] + 90.0, lean)
+                    hover, down = self.descent(spot(0.0), height, lean, local, stops[0][1], 0.0)
                     out = self.line(down[-1], stops[:2], height, lean, local)
                     back = self.line(out[-1], stops[1:], height, lean, local)                 # away from the box again before going up
                     robot.env.check(densify(np.vstack([hover, *down, *out, *back])), 0.0)
@@ -393,10 +403,11 @@ class BoxFetch(Tow):
             robot._back_up([way.hover] + way.down)
             raise SkillError("blocked", f"the fingers stopped {low:.0f} mm above the desk instead of {way.height:.0f}; they rest on something")
         for part in (out, back):
-            self.arm.glide(densify(np.vstack([robot._ref()[None, :5], *part]))[1:], SPEED, FIRM)
+            self.arm.reach(densify(np.vstack([robot._ref()[None, :5], *part]))[1:], SPEED, FIRM)
         q = robot._ref()[:5]
         p = self.kin.point(q, local)
-        robot._glide(robot._vertical(q, p[:2], float(p[2] - robot.env.surface.z(p[0], p[1])), robot.travel, local, self.kin.jaw_yaw_deg(q), way.lean), 0.5)
+        robot._glide(robot._up(q, p[:2], local, robot._gap(), way.lean) if way.lean else
+                     robot._vertical(q, p[:2], float(p[2] - robot.env.surface.z(p[0], p[1])), robot.travel, local, self.kin.jaw_yaw_deg(q), way.lean), 0.5)
         hand.facing = view.yaw_deg - side * (abs(turn) - left)                                   # it was turned knowingly: the slots keep their names
         return {"turned_from_deg": round(float(turn), 1), "lean_deg": way.lean}
 

@@ -187,7 +187,8 @@ def main():
 
     folder = ROOT / rig["files"]["runs"] / f"{datetime.now():%Y%m%d_%H%M%S}_{a.task}_{brain.name}"
     record.write(folder, brain=brain, rig=rig, task=task, table=None if a.sim else table_path(rig, real), sim=a.sim or not real)
-    with Film(folder) if real and not a.look and not a.cycles else nullcontext():       # every real run is recorded; long unattended runs record each round separately
+    recorded = real and not a.look and not a.cycles                     # every real run is recorded; long unattended runs record each round separately
+    with Film(folder) if recorded else nullcontext(), record.Joints(arm, folder) if recorded else nullcontext():
         good = work(a, kind, robot, brain, task, folder, world)
     raise SystemExit(0 if good else 1)
 

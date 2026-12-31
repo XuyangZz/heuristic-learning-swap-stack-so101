@@ -65,8 +65,9 @@ Known gaps:
 - Gemini can misread a photo (once it took the post with the flat ring for empty); the program then asks for a person.
 - The servo and camera drivers were rewritten for this release and have run on the authors' arm only.
 - **Reaching past about 28 cm** (the hand leaning, [below](#reaching-farther-optional)) is off by default. The arm
-  itself was stretched to 43 cm on the authors' desk, but everything done out there (calibrating, picking, fetching the
-  slot box, the post and the rings) has only run in simulation. The same goes for the slot box turned by any angle.
+  itself was stretched to 43 cm on the authors' desk, and one calibration out there broke off half way; the tasks out
+  there (picking, fetching the slot box, the post and the rings) have only run in simulation. The same goes for the slot
+  box turned by any angle.
 - **`tools/self_calibrate.py` has not moved a real arm yet.** It is checked in simulation and on pictures from earlier
   runs of the authors' arm (numbers under [Steps 5 and 6 in one go](#steps-5-and-6-in-one-go-the-arm-calibrates-itself)).
 
@@ -655,7 +656,13 @@ What to know:
   and arm 5 to 8 mm apart beyond 33 cm before, 1 to 3 mm after. In 45 layouts of task 1 the cube landed 4.5 mm from the
   middle of the plate instead of 8.5, and no grip missed (8 did before). The 4 rigs without that error were left as they
   were.
-- **Neither the calibration nor the tasks have run that far out on a real arm yet.**
+- Stretched out, the joints are much stiffer, the base joint most. So the arm moves differently there: it goes down and comes
+  up with the shoulder alone, travels with every joint on a straight line of its own, and learns on the way how much push
+  each joint takes. It must not shake, stand still or lash out; if it does, say so (`runs/fault_*.npy` holds what the
+  joints did before a fault).
+- **On the real arm so far:** the first calibration out there (2026-12-31) put the cube down at 7 of 21 places, shook above
+  it, lashed out twice and broke off. The moves above were written after that and have not run on the real arm yet, nor
+  have the tasks that far out.
 
 How often it works in simulation, with layouts spread evenly over all that the arm reaches and the camera shows whole (41 cm
 out, up to 90° to both sides). Tasks 2 and 3 with weights and friction at random and the photo 2.5 mm off. "Harder" is `trials.py
@@ -670,6 +677,10 @@ clamped base gives a little and the joints are stickier; in tasks 2 and 3 the wr
 
 Nothing was called done that was not. In 176 more layouts of tasks 2 and 3, drawn freely and run shortly before this
 version, one failed: a box at the very end of the reach. Bringing one thing nearer takes about 25 seconds.
+
+With joints as stiff as they turned out to be on the authors' arm (`SimWorld(stiff=0.29)`), a tiring gripper and a base that
+gives a little: task 2 19 of 20, task 3 17 of 20 (one of the three had both rings
+on the post, but the flat one askew, which the simulator does not count). The moves used until then: 8 of 10 each.
 
 ### 9. Shut down
 
@@ -719,7 +730,7 @@ uv run python tools/trials.py sim results/<folder> --jobs 4    # the same layout
 ```
 
 Add `--harder` for a simulation closer to a real arm: weights and friction at random, the photo 2.5 mm off, a gripper that tires,
-a base that gives a little, stickier joints. It is recorded on its own.
+a base that gives a little, joints as sticky as recorded on the authors' arm. It is recorded on its own.
 
 Then, with the arm service running with `--motion`, repeat for each trial:
 

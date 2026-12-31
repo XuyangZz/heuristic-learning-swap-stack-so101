@@ -9,6 +9,7 @@ import tools.calibrate as tool
 from gso101 import aim, far_cal
 from gso101.config import ROOT
 from gso101.kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, grasp_point
+from gso101.motion import MotionFault
 from gso101.safety import Surface
 from gso101.skills import LEANS, Robot, SkillError
 from gso101.table import Table, smooth
@@ -116,6 +117,99 @@ def test_the_hand_does_not_hang_low_on_its_way_out(bench, task, monkeypatch):
         robot.pick("cube", task["objects"]["cube"], robot.look().find("cube", task["objects"]["cube"]))
         robot.place(far_cal.spot(230, b), 0.0)
     assert 40 < low[0] < 70, low[0]
+
+
+def test_far_moves_are_smooth_on_joints_like_the_real_ones(bench, task, monkeypatch):
+    """2026-12-31, the first far calibration on the real arm: above the cube the hand shook 4-9 mm for seconds; with the cube in the hand it stood still, then lashed out 16 cm in 0.3 s;
+    the second time that was taken for a collision and the calibration broke off. With the joints of that day the arm must travel, go down and come up without any of it."""
+    world, robot = bench
+    _far(monkeypatch, robot)
+    world.set_plate(560.0, -250.0)
+    world.set_cube(*far_cal.spot(376, 50), 50.0)
+    world.joints.as_recorded()
+    spec, tip, rows, tick = task["objects"]["cube"], lambda q: robot.kin.point(q, grasp_point(30)), [], robot.arm.tick
+    monkeypatch.setattr(robot.arm, "tick", lambda: (tick(), rows.append([world.now(), *robot.arm.ref[:5], *robot.arm.measured[:5]])))
+    monkeypatch.setattr(robot.arm, "settle", None)                                          # short pushes are for near the arm
+    for (r, b), lean in (((408, 35), 60.0), ((376, 10), 60.0), ((322, -6), 45.0)):
+        robot.pick("cube", spec, robot.look().find("cube", spec), onto=far_cal.spot(r, b))
+        robot.place(far_cal.spot(r, b), 0.0)
+    a = np.array(rows)
+    t, be, is_ = a[:, 0], np.array([tip(q) for q in a[:, 1:6]]), np.array([tip(q) for q in a[:, 6:11]])
+    speed = np.convolve(np.linalg.norm(np.diff(is_, axis=0), axis=1) / np.diff(t), np.ones(3) / 3, "same")
+    assert speed.max() < 300, f"{speed.max():.0f} mm/s"
+    out = np.hypot(be[:, 0] - PAN_AXIS_X, be[:, 1]) > 300
+    off, k = is_ - be, np.arange(25)
+    shake = np.array([np.sqrt(((q - np.stack([np.polyval(np.polyfit(k, q[:, c], 1), k) for c in range(3)], 1))**2).sum(1).mean())
+                      for i in range(0, len(t) - 25, 12) if out[i:i + 25].all() for q in [off[i:i + 25]]])
+    assert (shake > 1.0).mean() < 0.25 and shake.max() < 6.0, (round(float((shake > 1.0).mean()), 2), round(float(shake.max()), 1))
+    assert np.percentile(np.linalg.norm(off[out], axis=1), 99) < 10.0
+    assert np.hypot(*(np.asarray(world.body_xy_yaw("cube")[:2]) - far_cal.spot(322, -6))) < 12.0
+
+
+def test_stuck_on_the_way_it_goes_on_or_says_so(bench, monkeypatch):
+    """A joint that did not get going ended the move; nobody looked, and the rest of the way was made in one jump. Now the rest is travelled once more, and if that does not help either it is an error."""
+    world, robot = bench
+    _far(monkeypatch, robot)
+    world.set_plate(560.0, -250.0)
+    world.set_cube(150.0, -190.0, 0.0)
+    robot.ready()
+    hover = robot._posture(far_cal.spot(376, 30), 10.0, grasp_point(29), [], 45.0, 29.0)[0]
+    reach, asked = robot.arm.reach, []
+
+    def half_way(path, *a):
+        asked.append(np.array(path))
+        return reach(path[: len(path) // 2] if len(asked) == 1 else path, *a)
+    monkeypatch.setattr(robot.arm, "reach", half_way)
+    monkeypatch.setattr(robot.arm, "settle", None)
+    robot._reach(robot._across(robot._ref(), hover))
+    assert len(asked) == 2 and np.abs(robot.arm.measured[:5] - hover).max() < 1.0
+    robot.ready()
+    here = robot._ref()[:5].copy()
+    monkeypatch.setattr(robot.arm, "reach", lambda path, *a: None)                              # it does not move at all
+    with pytest.raises(SkillError, match="stopped .* degrees before it got there"):
+        robot._reach(robot._across(robot._ref(), hover))
+    assert np.abs(robot._ref()[:5] - here).max() < 0.1
+
+
+def test_a_posture_that_exists_is_never_called_too_far(bench, monkeypatch):
+    """The quick check only saves time: two seconds of standing still with the cube in the hand."""
+    _, robot = bench
+    _far(monkeypatch, robot)
+    rng, too_far, ruled = np.random.default_rng(4), robot._too_far, 0
+    for _ in range(60):
+        r, b, lean = rng.uniform(170, 425), rng.uniform(-90, 90), float(rng.choice(LEANS))
+        no = too_far(far_cal.spot(r, b), 10.0, lean)
+        ruled += no
+        if no:
+            monkeypatch.setattr(robot, "_too_far", lambda *a: False)
+            assert robot._posture(far_cal.spot(r, b), 10.0, grasp_point(29), [], lean, 45.0) is None, (r, b, lean)
+            monkeypatch.setattr(robot, "_too_far", too_far)
+    assert ruled >= 5
+
+
+def test_after_a_fault_the_arm_comes_back_too(bench, monkeypatch, tmp_path):
+    """The fault of 2026-12-31 left the arm stretched out in the air, the cube in its hand, until someone noticed."""
+    world, robot = bench
+    _far(monkeypatch, robot)
+    world.set_plate(560.0, -250.0)
+    world.set_cube(265.0, 65.0, 0.0)
+    path = tmp_path / "table.json"
+    robot.table.save(path)
+    monkeypatch.setattr(tool, "ROOT", tmp_path)
+    monkeypatch.setattr(tool, "moving_arm", lambda rig: (robot.arm, {"real": True}, robot.kin.limits, path))
+    monkeypatch.setattr(far_cal, "collect_touches", lambda *a, **k: [])
+    monkeypatch.setattr(far_cal, "fit_height", lambda touches: None)
+    mine = []
+
+    def breaks_off(robot, name, spec, out):
+        mine.append(robot)
+        robot.pick(name, spec, robot.look().find(name, spec), onto=far_cal.spot(376, 20))
+        robot._go([robot._raised(robot._posture(far_cal.spot(376, 20), 10.0, grasp_point(29), [], 45.0, 29.0)[1][-1], 29.0)], 0.5)
+        raise MotionFault("the real position is far from the goal")
+    monkeypatch.setattr(far_cal, "collect_places", breaks_off)
+    with pytest.raises(SystemExit, match="unchanged"):
+        tool.far(robot.rig, "cube_plate")
+    assert mine[0].at_rest() and not mine[0].holding
 
 
 def _apart(world, robot, spec, points):
