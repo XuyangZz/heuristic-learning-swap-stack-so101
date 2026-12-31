@@ -312,10 +312,23 @@ Open `config/tasks/cube_plate.yaml` (and `slot_swap.yaml`, `ring_stack.yaml` for
 sizes, then set `measured: true`. Until then the real arm refuses to run that task.
 [docs/ring_sizes.svg](docs/ring_sizes.svg) shows which 11 sizes task 3 needs.
 
+### Steps 5 and 6: two ways, take one
+
+Both tell the program where the overhead camera is, what lens it has, how far off the joints are and how high the desk is.
+
+| | [The arm calibrates itself](#steps-5-and-6-in-one-go-the-arm-calibrates-itself) | [By hand](#5-calibrate-the-overhead-camera) |
+|---|---|---|
+| You need | a cleared desk | the printed sheet, a ruler, the cube, a cleared desk |
+| You do | say yes and stay at the power switch | lay the sheet in three places, measure one distance, put the cube down, stay at the switch |
+| After a bump | the same command again, about 2 minutes | steps 5 and 6 again |
+| Checked | in simulation and on older pictures of the authors' arm, **not yet on a moving one** | on the authors' arm |
+
+After either of them, step 7 for tasks 2 and 3 (the wrist camera; that one needs the sheet), and `calibrate.py far` to
+[reach farther](#reaching-farther-optional) than about 28 cm.
+
 ### Steps 5 and 6 in one go: the arm calibrates itself
 
-The arm can be its own calibration board: no sheet, no cube, no tape measure. New and **not yet run on a moving arm**, see
-below; the way by hand, steps 5 and 6, is the proven one.
+The arm is its own calibration board: no sheet, no cube, no tape measure.
 
 **What it does.** The arm poses a dozen times, high above the desk, while the overhead camera watches. The program lays the
 outline of the arm's 3D model over the arm in the pictures, which tells where the camera is, what lens it has and how far
