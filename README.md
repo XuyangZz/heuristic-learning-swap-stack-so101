@@ -371,6 +371,7 @@ was corrected out there was measured with the old picture.
 | Simulation, 36 rigs with random cameras, lenses and joint errors | 0.4 mm on average, 1.1 at the worst place |
 | The same, after somebody knocked the camera | 0.5 mm on average, 1.5 at the worst place; `--check` noticed 36 of 36 knocks |
 | Ten pictures from a real run of another task, against 8 places where the arm had put the cube | 2.4 to 2.8 mm on average, 4.4 at the worst place (sheet and cube: 2.7 and 6.0) |
+| Fourteen pictures from a film of the real arm on another day, against 6 places of the cube 20 to 41 cm out | 2.8 mm on average, 4.6 at the worst place (sheet and cube: 2.4 and 3.9) |
 
 In simulation all three tasks then run as before, with the camera knocked 4 to 6 cm and found again by the arm: 24 of 24, 47 of
 48 (once the program could not tell which slot was empty and asked) and 24 of 24. Farther out it gets worse: 41 cm from the
