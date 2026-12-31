@@ -59,3 +59,31 @@ def test_a_trial_in_simulation_is_recorded(tmp_path):
     assert json.loads((folder / "sim_01" / "run.json").read_text())["brain"] == "local"
     with pytest.raises(SystemExit, match="not the version in the plan"):
         trials.check_frozen({"commit": "0" * 40})
+
+
+def test_box_layouts_suit_the_real_arm():
+    """Seen past the folded gripper, not swept when the hand lifts, and reachable with the wrist turning the one way the
+    real arm may turn it."""
+    from gso101.slots import BoxView, other
+    from gso101.swap import Swapper
+
+    robot, _ = trials.planning_robot(sim=True)
+    task = trials.as_on_the_arm("slot_swap", load_yaml("config/tasks/slot_swap.yaml"))
+    assert task["wrist_sides"] == [1]
+    hand = Swapper(robot, task)
+    for lay in trials.draw_layouts("slot_swap", 8, 2, robot, task):
+        (x, y), yaw, bar = lay["box"], lay["yaw"], lay["bar"]
+        assert trials.in_view_from_rest(hand, x, y, yaw, bar)
+        hand.plan(BoxView(None, np.array([x, y]), yaw, yaw, bar), other(bar))          # raises if the arm cannot
+
+
+def test_a_box_trial_in_simulation_starts_from_the_folded_arm(tmp_path):
+    folder = tmp_path / "plan"
+    folder.mkdir()
+    robot, _ = trials.planning_robot(sim=True)
+    task = load_yaml("config/tasks/slot_swap.yaml")
+    plan = {"task": "slot_swap", "n": 1, "commit": None, "layouts": trials.draw_layouts("slot_swap", 1, 3, robot, task)}
+    (folder / "plan.json").write_text(json.dumps(plan))
+    trials.run_sim(SimpleNamespace(folder=str(folder), allow_changes=True))
+    line = trials.rows(folder, "sim")[0]
+    assert line["success"] and line["check_would_refuse"] == [], line

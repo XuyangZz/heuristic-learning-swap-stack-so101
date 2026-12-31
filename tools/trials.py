@@ -39,7 +39,7 @@ from gso101.rings import Parts, look_at_parts  # noqa: E402
 from gso101.safety import SafetyError  # noqa: E402
 from gso101.service import RemoteArm  # noqa: E402
 from gso101.skills import Robot, SkillError  # noqa: E402
-from gso101.slots import Slots, look_at_box, other  # noqa: E402
+from gso101.slots import BoxView, Slots, look_at_box, other  # noqa: E402
 from gso101.stack import Stacker  # noqa: E402
 from gso101.stack_task import LocalStackBrain, StackRunner  # noqa: E402
 from gso101.swap import Swapper  # noqa: E402
@@ -101,6 +101,25 @@ def cube_layout(rng, robot: Robot, task: dict) -> dict:
             return {"cube": at.round(1).tolist(), "yaw": round(float(yaw), 1), "plate": onto.round(1).tolist()}
 
 
+def as_on_the_arm(name: str, task: dict) -> dict:
+    """The task as the real arm runs it: the wrist turns one way only until its camera cable has been checked on the other."""
+    if name == "slot_swap" and not task["wrist_checked"]:
+        task["wrist_sides"] = [1]
+    return task
+
+
+def in_view_from_rest(hand: Swapper, x: float, y: float, yaw: float, bar: str) -> bool:
+    """The person places the box and the photo is taken with the arm folded, then raised: the box must be seen past the
+    folded gripper and not be swept when the hand lifts."""
+    view = BoxView(None, np.array([x, y]), yaw, yaw, bar)
+    if hand._in_the_way(view):
+        return False
+    half, a = np.array(hand.geo.box[:2]) / 2, np.radians(yaw)
+    turn = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    hidden = hand.robot.rig["arm_shadow_mm"]
+    return not any(near(hidden, turn @ (half * np.array(s)) + [x, y], 10) for s in ((1, 1), (1, -1), (-1, 1), (-1, -1)))
+
+
 def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list[dict]:
     from sim.stack import layout as ring_layout          # the simulator's own way of drawing layouts: the same area and checks
     from sim.swap import layout as box_layout
@@ -111,6 +130,8 @@ def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list
             out.append(cube_layout(rng, robot, task))
         elif name == "slot_swap":
             x, y, yaw, bar = box_layout(rng, hand)
+            while not in_view_from_rest(hand, x, y, yaw, bar):
+                x, y, yaw, bar = box_layout(rng, hand)
             out.append({"box": [round(x, 1), round(y, 1)], "yaw": round(yaw, 1), "bar": bar})
         else:
             out.append({k: v.round(1).tolist() for k, v in ring_layout(rng, hand).items()})
@@ -122,7 +143,7 @@ def open_sim(name: str, task: dict):
     """A fresh simulated bench for one trial: (world, robot)."""
     if name == "slot_swap":
         from sim.swap import bench
-        return bench(task)
+        return bench(task, box=(500.0, 0.0, 0.0))             # out of the way until it is put where the plan says
     if name == "ring_stack":
         from sim.stack import bench
         return bench(task)
@@ -304,6 +325,8 @@ def make_plan(a):
     if not a.sim and not sizes_measured(a.task, task, load_rig()):
         raise SystemExit(f"config/tasks/{a.task}.yaml: measure your objects, then set measured: true")
     robot, table = planning_robot(a.sim)
+    if not a.sim:
+        task = as_on_the_arm(a.task, task)
     seed = secrets.randbelow(10**6) if a.seed is None else a.seed
     plan = {"task": a.task, "n": a.n, "seed": seed, "created": datetime.now().isoformat(timespec="seconds"), "commit": code["commit"],
             "criterion": CRITERIA[a.task], "decisions": "fixed rules, no neural network", "drawn_for": "simulation" if a.sim else "real desk",
@@ -323,21 +346,13 @@ def run_sim(a):
     task = load_yaml(f"config/tasks/{name}.yaml")
     for i in range(len(done) + 1, plan["n"] + 1):
         lay, place = plan["layouts"][i - 1], folder / f"sim_{i:02d}"
-        world, robot = open_sim(name, task)
+        world, robot = open_sim(name, task)                  # the arm starts folded, as on the real desk
         line = {"trial": i, "started": datetime.now().isoformat(timespec="seconds"), "judged_by": "simulator", "error": None}
         start = world.now()
         try:
             robot.start()
-            hand = Stacker(robot, task) if name == "ring_stack" else Swapper(robot, task) if name == "slot_swap" else None
-            if name == "ring_stack":                        # nothing may appear under the fingers
-                shadow = hand.aside()
-            elif name == "slot_swap":
-                hand.aside()
-                shadow = hand.shadow()
-            else:
-                shadow = robot.rig["arm_shadow_mm"]
-            put(world, robot, name, lay)
-            line["placed"] = observe(robot, name, task, robot.snap(shadow))
+            put(world, robot, name, lay)                      # the layouts keep clear of the folded arm
+            line["placed"] = observe(robot, name, task, robot.snap(robot.rig["arm_shadow_mm"]))
             line["check_would_refuse"] = differences(name, lay, line["placed"])
             record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, sim=True, trial=i)
             line["program"] = attempt(robot, name, task, place, say=lambda *_: None)
@@ -385,8 +400,8 @@ def go(a):
     robot, table, real = real_robot()
     if not real:
         print("note: the service is simulated; this does not count as a real-arm result")
-    if real and name == "slot_swap" and not task["wrist_checked"]:
-        task["wrist_sides"] = [1]
+    if real:
+        task = as_on_the_arm(name, task)
     robot.start()
     if not robot.at_rest():
         raise SystemExit("fold the arm first: python -m gso101.service rest")
