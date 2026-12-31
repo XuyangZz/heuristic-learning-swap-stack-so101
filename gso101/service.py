@@ -254,11 +254,13 @@ def main():
         print("joints", [round(v, 1) for v in s["measured"]], "| busy" if s["busy"] else "| idle", f"| fault {s['error']}" if s["error"] else "")
         print("health", arm.health())
     elif a.action == "rest":
+        from .camera_cal import rough_camera
         from .skills import Robot
         from .table import Table
         real = arm.info()["real"]
         limits = joint_limits(load_calibration(setting(rig, "follower.calibration")) if real else NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"])
-        Robot(arm, rig, limits, Table.load(table_path(rig, real))).rest()
+        path = table_path(rig, real)
+        Robot(arm, rig, limits, Table.load(path) if path.exists() else Table(rough_camera(rig))).rest()          # before the first calibration too
         print("back at the rest pose")
     elif a.action == "release":
         arm.release(a.force)

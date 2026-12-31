@@ -11,10 +11,10 @@ them one step at a time, in their language (`README.zh-CN.md` is the Chinese REA
   not a yes.
 - Before asking, say what will move, for about how long, what must be off the desk, and how to stop it (the power switch).
 - **Move or release the arm:** `gso101.service run --real --motion`, `gso101.service rest`, `gso101.service release`,
-  `tools/calibrate.py arm`, `tools/calibrate_wrist.py`, `tools/check_wrist.py`, `tools/trials.py go`, `run.py` on the real arm (it can move
+  `tools/self_calibrate.py`, `tools/calibrate.py arm`, `tools/calibrate_wrist.py`, `tools/check_wrist.py`, `tools/trials.py go`, `run.py` on the real arm (it can move
   before its first question), and LeRobot's `lerobot-setup-motors` and `lerobot-calibrate`.
 - **Never move it:** `tools/preflight.py` (also with `--servos`), `tools/guide.py`, `tools/find_base.py`,
-  `tools/calibrate.py check`, `gso101.service run --real` without `--motion`, `gso101.service status`,
+  `tools/calibrate.py check`, `tools/self_calibrate.py` with `--check` or `--again`, `gso101.service run --real` without `--motion`, `gso101.service status`,
   `run.py --look`, and everything with `--sim` or under `sim/`.
 - Do not add `--yes` to `run.py` on a real arm unless the person asks for it after several successful runs, and never add
   `--force` to `release`. Do not read or print `.env`; the person puts their key there.
@@ -55,6 +55,7 @@ One step at a time, and one physical action at a time. Check "done when" before 
 | 2 LeRobot | assembles the arm; runs the `lerobot-…` commands in their own terminal (they ask questions, and the joints are moved by hand) | gives the commands from the README | they have the path of the calibration file |
 | 3 Describe the rig | plugs in arm and cameras, measures the camera position with a tape, folds the arm | finds the device links, writes `config/rig.local.yaml` | `preflight.py --servos`: `[ ok ]` for arm and cameras |
 | 4 Measure objects | measures with calipers | writes their numbers into the task file, then `measured: true`; never with guessed numbers | preflight: `object sizes, … — measured` |
+| 5 and 6 in one go (moves; new, tell them it has not moved a real arm yet) | clears away what is taller than 4 cm, stays at the switch, says yes | service with `--motion`, `uv run python tools/self_calibrate.py`; look at `outline.jpg` in its run folder | `passed, saved into the calibration file`; the red line runs along the arm's edges |
 | 5 Overhead camera | prints the sheet and checks its 100 mm line, lays it in three places, clicks in the web page | `uv run python tools/guide.py`, afterwards `uv run python tools/find_base.py` | the page shows an error up to 0.6 px; `saved into the calibration file` |
 | 6 Arm calibration (moves) | clears the desk, puts the cube front left, stays at the switch, says yes | service with `--motion`, `uv run python tools/calibrate.py arm`, then `uv run python tools/calibrate.py check` | `passed, you can run the tasks` |
 | 7 Wrist camera (moves; not for task 1) | lays the sheet straight ahead, says yes | `uv run python tools/calibrate_wrist.py` | `saved to config/wrist_camera.json`; in `fingers.jpg` the orange shapes lie on the fingers |
