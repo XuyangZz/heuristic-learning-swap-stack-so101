@@ -35,7 +35,7 @@ from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibrat
 from gso101.film import Film  # noqa: E402
 from gso101.kinematics import PAN_AXIS_X, Unreachable, grasp_point  # noqa: E402
 from gso101.motion import Executor, MotionFault  # noqa: E402
-from gso101.rings import Parts, look_at_parts  # noqa: E402
+from gso101.rings import Parts, PartsView, look_at_parts  # noqa: E402
 from gso101.safety import SafetyError  # noqa: E402
 from gso101.service import RemoteArm  # noqa: E402
 from gso101.skills import Robot, SkillError  # noqa: E402
@@ -56,7 +56,8 @@ CRITERIA = {
     "ring_stack": "Both rings are on the post, the flat one below the tall one, both fully down, the post standing; nobody "
                   "touches anything after the start.",
 }
-NEAR_MM, NEAR_DEG = 15.0, 20.0      # how close to the drawn layout the person has to put things
+NEAR_MM, NEAR_DEG = 12.0, 10.0      # how close to the drawn layout the person has to put things
+AROUND = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))         # a layout is kept only if it can be done anywhere that close
 CALLED = {"peg": "post", "flat": "flat ring", "tall": "tall ring"}
 
 
@@ -90,6 +91,38 @@ def reachable(robot: Robot, spec: dict, at, yaw: float, onto, support: float) ->
     return False
 
 
+def anywhere_close(check, turns: bool = False) -> bool:
+    """check(shift_mm, turn_deg) for the drawn spot and for the farthest a person may miss it."""
+    return all(check(np.array(o) * NEAR_MM, t * NEAR_DEG) for o in AROUND for t in ((-1, 0, 1) if turns else (0,)))
+
+
+def box_can_be_done(hand: Swapper, x: float, y: float, yaw: float, bar: str) -> bool:
+    def check(shift, turn):
+        at = np.array([x, y]) + shift
+        if not in_view_from_rest(hand, at[0], at[1], yaw + turn, bar):
+            return False
+        try:
+            hand.plan(BoxView(None, at, yaw + turn, yaw + turn, bar), other(bar))
+        except (SkillError, Unreachable):
+            return False
+        return True
+
+    return anywhere_close(check, turns=True)
+
+
+def rings_can_be_done(hand: Stacker, spots: dict) -> bool:
+    def check(shift, _):
+        order = hand.parts.order
+        try:
+            for i, name in enumerate(order):
+                hand.plan(PartsView(spots["peg"] + shift, order[:i], {n: spots[n] + shift for n in order[i:]}), name)
+        except (SkillError, Unreachable):
+            return False
+        return True
+
+    return anywhere_close(check)
+
+
 def cube_layout(rng, robot: Robot, task: dict) -> dict:
     cube, plate = task["objects"]["cube"], task["objects"]["plate"]
     radius, hidden = plate["shape"]["diameter_mm"] / 2, robot.rig["arm_shadow_mm"]
@@ -97,7 +130,11 @@ def cube_layout(rng, robot: Robot, task: dict) -> dict:
         at, onto, yaw = polar(rng.uniform(150, 240), rng.uniform(-60, 60)), polar(rng.uniform(170, 240), rng.uniform(-75, 75)), rng.uniform(-45, 45)
         if np.hypot(*(at - onto)) < radius + 55 or near(hidden, at, 30) or near(hidden, onto, 10):
             continue
-        if robot.env.allows_target(*at) and robot.env.allows_target(*onto) and reachable(robot, cube, at, float(yaw), onto, plate["support"]["height_mm"]):
+        def check(shift, turn):
+            return (robot.env.allows_target(*(at + shift)) and robot.env.allows_target(*(onto + shift))
+                    and reachable(robot, cube, at + shift, float(yaw) + turn, onto + shift, plate["support"]["height_mm"]))
+
+        if anywhere_close(check, turns=True):
             return {"cube": at.round(1).tolist(), "yaw": round(float(yaw), 1), "plate": onto.round(1).tolist()}
 
 
@@ -130,11 +167,14 @@ def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list
             out.append(cube_layout(rng, robot, task))
         elif name == "slot_swap":
             x, y, yaw, bar = box_layout(rng, hand)
-            while not in_view_from_rest(hand, x, y, yaw, bar):
+            while not box_can_be_done(hand, x, y, yaw, bar):
                 x, y, yaw, bar = box_layout(rng, hand)
             out.append({"box": [round(x, 1), round(y, 1)], "yaw": round(yaw, 1), "bar": bar})
         else:
-            out.append({k: v.round(1).tolist() for k, v in ring_layout(rng, hand).items()})
+            spots = ring_layout(rng, hand)
+            while not rings_can_be_done(hand, spots):
+                spots = ring_layout(rng, hand)
+            out.append({k: v.round(1).tolist() for k, v in spots.items()})
     return out
 
 
