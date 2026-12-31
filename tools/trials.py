@@ -57,6 +57,7 @@ CRITERIA = {
                   "touches anything after the start.",
 }
 NEAR_MM, NEAR_DEG = 15.0, 20.0      # how close to the drawn layout the person has to put things
+CALLED = {"peg": "post", "flat": "flat ring", "tall": "tall ring"}
 
 
 # ---- the layouts ----
@@ -185,13 +186,14 @@ def observe(robot: Robot, name: str, task: dict, scene) -> dict:
 def differences(name: str, planned: dict, seen: dict) -> list[str]:
     out = []
     for key in {"cube_plate": ("cube", "plate"), "slot_swap": ("box",), "ring_stack": ("peg", "flat", "tall")}[name]:
+        called = CALLED.get(key, key)
         if seen.get(key) is None:
-            out.append(f"the {key} is not seen")
+            out.append(f"the {called} is not seen")
             continue
         off = float(np.hypot(*np.subtract(seen[key], planned[key])))
         if off > NEAR_MM:
             forward, left = np.subtract(planned[key], seen[key])
-            out.append(f"the {key} is {off:.0f} mm off: move it {abs(forward):.0f} mm {'away from' if forward > 0 else 'towards'} the base "
+            out.append(f"the {called} is {off:.0f} mm off: move it {abs(forward):.0f} mm {'away from' if forward > 0 else 'towards'} the base "
                        f"and {abs(left):.0f} mm to the arm's {'left' if left > 0 else 'right'}")
     if name == "cube_plate" and seen.get("yaw") is not None and abs((seen["yaw"] - planned["yaw"] + 45) % 90 - 45) > NEAR_DEG:
         out.append("turn the cube as drawn")
