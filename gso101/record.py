@@ -1,0 +1,69 @@
+"""What a run was made with: the code version, the settings and the calibration, written into the run folder as run.json,
+so that anyone can tell which code produced which result."""
+from __future__ import annotations
+
+import hashlib
+import json
+import platform
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from .config import ROOT
+
+RECORDS = "results/"            # where scored trials are written: their own files do not count as changes to the code
+PATHS = ("/dev/", "/home/", "/Users/")      # a setting naming one of these would say whose computer it was
+
+
+def code_version(root: Path = ROOT) -> dict:
+    """{"commit": hash, "changed": [files differing from that commit]}; both None without git."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=20)
+
+    try:
+        head, status = git("rev-parse", "HEAD"), git("status", "--porcelain")
+    except (OSError, subprocess.TimeoutExpired):
+        return {"commit": None, "changed": None}
+    if head.returncode or status.returncode:
+        return {"commit": None, "changed": None}
+    files = [line[3:] for line in status.stdout.splitlines()]
+    return {"commit": head.stdout.strip(), "changed": [f for f in files if not f.startswith(RECORDS)]}
+
+
+def public(value):
+    """The settings without device paths and serial ports."""
+    if isinstance(value, dict):
+        return {k: public(v) for k, v in value.items() if k not in ("port", "path", "calibration")}
+    if isinstance(value, (list, tuple)):
+        return [public(v) for v in value]
+    if isinstance(value, str) and any(p in value for p in PATHS):
+        return "(local path)"
+    return value
+
+
+def calibration(path) -> dict | None:
+    """Enough to tell two calibrations apart, and when it was made."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    return {"sha256": hashlib.sha256(raw).hexdigest(), "overhead_camera": data.get("camera", {}).get("meta", {}).get("time"),
+            "arm": bool(data.get("report", {}).get("correction")), "wrist_desk_view": bool(data.get("wrist"))}
+
+
+def describe(*, brain, rig: dict, task: dict, table=None, sim: bool = False, root: Path = ROOT, **more) -> dict:
+    """table: the calibration file in use (None in simulation). more: anything else to keep, such as the trial number."""
+    return {"time": datetime.now().isoformat(timespec="seconds"), "command": [Path(sys.argv[0]).name, *sys.argv[1:]],
+            **code_version(root), "brain": getattr(brain, "name", None), "model": getattr(brain, "model", None),
+            "simulated": sim, "python": platform.python_version(), "task": task, "rig": public(rig),
+            "calibration": calibration(table) if table else None, **more}
+
+
+def write(folder, **what) -> dict:
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    data = describe(**what)
+    (folder / "run.json").write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    return data

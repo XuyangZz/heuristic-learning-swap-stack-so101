@@ -1,0 +1,40 @@
+import json
+import subprocess
+
+from gso101 import record
+
+
+def test_settings_are_recorded_without_what_identifies_the_owner():
+    rig = {"follower": {"port": "/dev/serial/by-id/usb-X_ABC123-if00", "calibration": "/home/someone/so101.json"},
+           "cameras": {"top": {"path": "/dev/v4l/by-id/usb-cam-index0", "width": 1280}},
+           "files": {"table": "config/table.json"}, "note": "copied from /Users/someone/x", "list": [1, {"path": "a"}]}
+    assert record.public(rig) == {"follower": {}, "cameras": {"top": {"width": 1280}}, "files": {"table": "config/table.json"},
+                                  "note": "(local path)", "list": [1, {}]}
+
+
+def test_the_code_version_tells_a_frozen_copy_from_a_changed_one(tmp_path):
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+
+    assert record.code_version(tmp_path) == {"commit": None, "changed": None}
+    git("init", "-q")
+    (tmp_path / "policy.py").write_text("a = 1\n")
+    git("add", "-A")
+    git("commit", "-qm", "one")
+    frozen = record.code_version(tmp_path)
+    assert len(frozen["commit"]) == 40 and frozen["changed"] == []
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "trials.jsonl").write_text("{}\n")          # writing results does not unfreeze the code
+    assert record.code_version(tmp_path)["changed"] == []
+    (tmp_path / "policy.py").write_text("a = 2\n")
+    (tmp_path / "new.py").write_text("")
+    assert sorted(record.code_version(tmp_path)["changed"]) == ["new.py", "policy.py"]
+
+
+def test_a_run_record_is_written(tmp_path):
+    table = tmp_path / "table.json"
+    table.write_text(json.dumps({"camera": {"meta": {"time": "2026-12-29T17:41"}}, "report": {"correction": {}}, "wrist": {}}))
+    brain = type("Brain", (), {"name": "local"})()
+    data = record.write(tmp_path / "run", brain=brain, rig={}, task={"name": "cube_plate"}, table=table, trial=3)
+    assert json.loads((tmp_path / "run" / "run.json").read_text())["trial"] == 3 == data["trial"]
+    assert data["brain"] == "local" and data["calibration"]["overhead_camera"] == "2026-12-29T17:41" and not data["calibration"]["arm"]

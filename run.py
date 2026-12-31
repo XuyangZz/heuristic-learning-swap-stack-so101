@@ -37,6 +37,7 @@ from datetime import datetime
 
 import cv2
 
+from gso101 import record
 from gso101.anything_task import GeminiMoveBrain, MoveRunner
 from gso101.brain import BrainError, GeminiBrain, LocalBrain
 from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, table_path
@@ -183,6 +184,7 @@ def main():
             remember(robot, path.with_name("wrist_learned.json"))
 
     folder = ROOT / rig["files"]["runs"] / f"{datetime.now():%Y%m%d_%H%M%S}_{a.task}_{brain.name}"
+    record.write(folder, brain=brain, rig=rig, task=task, table=None if a.sim else table_path(rig, real), sim=a.sim or not real)
     with Film(folder) if real and not a.look and not a.cycles else nullcontext():       # every real run is recorded; long unattended runs record each round separately
         good = work(a, kind, robot, brain, task, folder, world)
     raise SystemExit(0 if good else 1)
