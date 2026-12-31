@@ -4,13 +4,14 @@
   python tools/self_calibrate.py                   in another; the arm moves, stay next to the power switch
 
 It moves through a dozen poses in the air while the overhead camera watches, and works out from the outline of the arm
-where the camera is. The first time it measures everything, the joint zeros and the height of the desk too, for which the
-closed fingers touch the bare desk lightly in a few places (about 4 min); that replaces README steps 5 and 6. Later,
-after the camera or the base was moved, it only finds the camera again (about 2 min, nothing is touched): the joints
-have not changed, and the calibration of the wrist camera stays valid.
+where the camera is; then the open hand poses close to the bare desk, for the last few millimetres. The first time it
+measures everything, the joint zeros and the height of the desk too, for which the closed fingers touch the desk lightly
+in a few places (about 5 min); that replaces README steps 5 and 6. Later, after the camera or the base was moved, it only
+finds the camera again (about 3 min, nothing is touched): the joints have not changed, and the calibration of the wrist
+camera stays valid.
 
 Before: the green mat under everything, nothing taller than 4 cm within 35 cm of the base, nobody's hands in the picture.
-Things lying flat may stay; it touches the desk only where there is nothing.
+Lower things may stay; it goes down to the desk only where there is nothing, but it needs some free desk for that.
 
   --all          measure everything again: after the arm was repaired or calibrated again with LeRobot, or on another desk
   --check        does not move: is the calibration still right? Looks at the outline of the arm in one photo (a read-only
@@ -114,6 +115,10 @@ def check(arm, rig, old) -> None:
         raise SystemExit(f"cannot tell: too little of the arm's outline shows in the photo ({seen['match']:.0%}). Fold the arm, clear away what covers it, and try again")
     if seen["moved"]:
         raise SystemExit(f"the calibration is out of date: the arm appears about {seen['mm']:.0f} mm from where it should ({seen['px']:.0f} px). The camera or the base was moved; run tools/self_calibrate.py")
+    if "self" not in old.report:
+        print(f"nothing has moved far: the arm appears {seen['mm']:.0f} mm from where it should. This calibration was made with the sheet, which leaves the arm up to 15 mm off up where it stands folded, "
+              "so one photo cannot tell more. After tools/self_calibrate.py it can, to about 5 mm")
+        return
     print(f"still right: the outline of the arm is where the calibration says ({seen['before']:.0%} of it on an edge)")
 
 
@@ -150,7 +155,7 @@ def main():
     if done and joints_changed(old, follower):
         print("LeRobot's calibration of the arm has changed since the last time: measuring everything again")
         done = False
-    print("The arm will move by itself for about " + ("1 min, high above the desk; it touches nothing." if done else "1 min high above the desk, then touch the desk lightly for about 1.5 min."))
+    print("The arm will move by itself: about 1 min high above the desk, " + ("then 1.5 min close to it; it touches nothing." if done else "then it touches the desk lightly for about 1.5 min, then 1.5 min close to it."))
     if info["real"] and not a.yes:
         input("Nothing taller than 4 cm within 35 cm of the base, hands out of the picture, one of them at the power switch? Press Enter: the arm starts moving. ")
     folder = ROOT / rig["files"]["runs"] / f"{datetime.now():%Y%m%d_%H%M%S}_self_calibration"

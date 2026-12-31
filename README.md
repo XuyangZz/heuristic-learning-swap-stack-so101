@@ -68,8 +68,11 @@ Known gaps:
   itself was stretched to 43 cm on the authors' desk, and one calibration out there broke off half way; the tasks out
   there (picking, fetching the slot box, the post and the rings) have only run in simulation. The same goes for the slot
   box turned by any angle.
-- **`tools/self_calibrate.py` has not moved a real arm yet.** It is checked in simulation and on pictures from earlier
-  runs of the authors' arm (numbers under [Steps 5 and 6 in one go](#steps-5-and-6-in-one-go-the-arm-calibrates-itself)).
+- **`tools/self_calibrate.py` is new.** It has calibrated the authors' arm twice (31 December 2026). The second run was as
+  good as the calibration by hand (numbers under
+  [Steps 5 and 6 in one go](#steps-5-and-6-in-one-go-the-arm-calibrates-itself)); it had the steps as they are now, only that in
+  eight poses the wrist now turns the other way, to keep its camera away from the desk. Not tried on a real arm yet: another arm,
+  another camera, other light, and finding a camera again that was knocked.
 
 ## Let your coding agent guide you
 
@@ -324,8 +327,8 @@ Both tell the program where the overhead camera is, what lens it has, how far of
 |---|---|---|
 | You need | a cleared desk | the printed sheet, a ruler, the cube, a cleared desk |
 | You do | say yes and stay at the power switch | lay the sheet in three places, measure one distance, put the cube down, stay at the switch |
-| After a bump | the same command again, about 2 minutes | steps 5 and 6 again |
-| Checked | in simulation and on older pictures of the authors' arm, **not yet on a moving one** | on the authors' arm |
+| After a bump | the same command again, about 3 minutes | steps 5 and 6 again |
+| How far off the fingers were on the authors' arm, over 19 places of the cube | 2.1 mm on average, 4.7 at most (one run) | 2.5 mm on average, 6.4 at most |
 
 After either of them, step 7 for tasks 2 and 3 (the wrist camera; that one needs the sheet), and `calibrate.py far` to
 [reach farther](#reaching-farther-optional) than about 28 cm.
@@ -336,10 +339,14 @@ The arm is its own calibration board: no sheet, no cube, no tape measure.
 
 **What it does.** The arm poses a dozen times, high above the desk, while the overhead camera watches. The program lays the
 outline of the arm's 3D model over the arm in the pictures, which tells where the camera is, what lens it has and how far
-off the joints are. Then the closed fingers touch the desk lightly in six places where nothing lies, for its height.
+off the joints are. Then the closed fingers touch the desk lightly in six places where nothing lies, for its height. Last the
+open hand poses some fourteen times a finger's breadth above the desk and touches nothing: that is where things are taken, and
+these pictures bring the last millimetres.
 
-**Lay out the desk.** Green mat under everything. Nothing taller than 4 cm within 35 cm of the base; flat things may stay,
-except straight in front of the folded gripper. No hands or sleeves in the picture. The arm must not be green.
+**Lay out the desk.** Green mat under everything. Clear the desk in front of the arm: nothing taller than 4 cm within 35 cm of
+the base, nothing at all straight in front of the folded gripper, and the less lies there the better, because the hand goes
+down only where there is nothing. No hands or sleeves in the picture. The arm must not be green. The wrist turns up to 95
+degrees either way: see that the cable of the wrist camera has the slack.
 
 Stand by the power switch, then:
 
@@ -348,7 +355,7 @@ uv run python -m gso101.service run --real --motion     # terminal 1, keep it ru
 ```
 
 ```bash
-uv run python tools/self_calibrate.py                   # terminal 2, about 4 minutes
+uv run python tools/self_calibrate.py                   # terminal 2, about 5 minutes
 ```
 
 **It worked if** the last lines say `passed, saved into the calibration file`, and in `runs/<time>_self_calibration/outline.jpg`
@@ -356,8 +363,9 @@ the red line runs along the edges of the arm. If it does not trust its own answe
 with step 7, or with step 8 for task 1.
 
 **Later, after the camera or the base was bumped**, run the same command. The joints have not changed, so it only looks for
-the camera (about 2 minutes, nothing is touched), and the calibration of the wrist camera stays valid. This tells whether it is
-necessary; the arm does not move:
+the camera (about 3 minutes, nothing is touched), and the calibration of the wrist camera stays valid. This tells whether it is
+necessary; the arm does not move (a calibration made with the sheet is not exact up where the folded arm is, so for that one it
+only notices a camera that moved by 3 cm or more):
 
 ```bash
 uv run python tools/self_calibrate.py --check
@@ -370,9 +378,13 @@ was corrected out there was measured with the old picture.
 | Checked so far | Fingers off by |
 |---|---|
 | Simulation, 36 rigs with random cameras, lenses and joint errors | 0.4 mm on average, 1.1 at the worst place |
-| The same, after somebody knocked the camera | 0.5 mm on average, 1.5 at the worst place; `--check` noticed 36 of 36 knocks |
+| The same, after somebody knocked the camera | 0.4 mm on average, 1.5 at the worst place; `--check` noticed 36 of 36 knocks |
+| **The authors' arm** (31 December 2026), against 19 places where the arm had put the cube, 19 to 41 cm out | 2.1 mm on average, 4.7 at the worst place (sheet and cube: 2.5 and 6.4) |
 | Ten pictures from a real run of another task, against 8 places where the arm had put the cube | 2.4 to 2.8 mm on average, 4.4 at the worst place (sheet and cube: 2.7 and 6.0) |
 | Fourteen pictures from a film of the real arm on another day, against 6 places of the cube 20 to 41 cm out | 2.8 mm on average, 4.6 at the worst place (sheet and cube: 2.4 and 3.9) |
+
+The first run on the real arm had only the poses in the air: 3.5 mm on average, 6.1 at the worst place. Those pictures have to be
+carried down 10 cm to the desk, and what a real arm does not quite do as its model says grows on the way.
 
 In simulation all three tasks then run as before, with the camera knocked 4 to 6 cm and found again by the arm: 24 of 24, 47 of
 48 (once the program could not tell which slot was empty and asked) and 24 of 24. Farther out it gets worse: 41 cm from the

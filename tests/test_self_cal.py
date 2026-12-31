@@ -18,7 +18,7 @@ from gso101.rings import Parts, look_at_parts
 from gso101.skills import Robot
 from gso101.table import CalibrationError, Table
 from gso101.vision import Scene
-from sim.self_cal import knock, landing, limits, rig_world, stand
+from sim.self_cal import HOLDER, knock, landing, limits, rig_world, stand
 from sim.world import SimWorld
 
 REAL = ROOT / "tests" / "data" / "self_cal"
@@ -68,6 +68,21 @@ def test_after_a_knock_only_the_camera_is_new(posed):
     # what was measured far out and with the wrist camera against the old picture must not count as measured any more: tools/trials.py go asks for "far"
     assert new.table.camera.warp is None and new.table.far_surface is None and "far" not in new.table.report and new.table.report["wrist"] == {"after_mm": 1.0}
     assert "far" in old.report and "offset_mm" in old.report["wrist"], "the calibration in use is left alone"
+
+
+def test_goes_low_only_where_nothing_lies(posed):
+    """Close to the desk the hand would run into the cube: poses above or right beside things are not used."""
+    world, zero, shots, first = posed
+    poses, pan = self_cal.low_poses(shots, first.fit.guess), zero[0]
+    assert len(poses) >= 10 and {q[3] > 0 for q in poses} == {True, False}, poses
+    things = [world.body_xy_yaw()[:2], world.data.body("plate").xpos[:2] * 1000]
+    for thing, size in zip(things, (15.0, 70.0)):
+        for r, b, *_ in poses:
+            tip = [PAN_AXIS_X + r * np.cos(np.radians(b - pan)), r * np.sin(np.radians(b - pan))]              # the new calibration has no pan zero, see outline.PAN
+            assert np.hypot(*(np.array(thing) - tip)) > size + 35, (thing, r, b)
+    empty = Shots([np.full_like(shots.images[0], 255)] * 3, shots.readings[:3, :5], shots.readings[:3, 5])
+    empty.things[:] = True
+    assert self_cal.low_poses(empty, first.fit.guess) == []
 
 
 def test_refuses_what_it_cannot_trust(posed, tmp_path):
@@ -144,11 +159,32 @@ def test_the_whole_thing(rig, monkeypatch, tmp_path, capsys):
 
     with pytest.raises(SystemExit, match="not calibrated yet"):
         run("--check")
+    parts = {g: world.model.mesh_vert[world.model.mesh_vertadr[world.model.geom_dataid[g]]:][:world.model.mesh_vertnum[world.model.geom_dataid[g]]][::40] for g in range(world.model.ngeom)
+             if world.model.geom_group[g] == 2 and world.model.body(world.model.geom_bodyid[g]).name in ("wrist", "gripper", "moving_jaw_so101_v1")}
+    photo, low, eye, before = self_cal._photo, [], [], world.body_xy_yaw()
+
+    def photographed(robot):
+        d, hand = world.data, world.data.body("gripper")
+        eye.append(min((hand.xpos * 1000 + np.array(points, float) @ hand.xmat.reshape(3, 3).T)[:, 2].min() for points, _ in HOLDER) - world.table_z)
+        low.append(min(((v @ d.geom_xmat[g].reshape(3, 3).T)[:, 2] + d.geom_xpos[g][2]).min() for g, v in parts.items()) * 1000 - world.table_z)
+        return photo(robot)
+
+    monkeypatch.setattr(self_cal, "_photo", photographed)
     out = run()
     zero = np.array([0.8, 1.5, -3.0, -2.0, 1.5])
     off = landing(world, zero, Table.load(path))
     assert "passed, saved" in out and "touch" in out and off[:, 0].mean() < 2.0 and np.abs(off[:, 1]).max() < 2.5, (out, off)
+    assert out.count("close to the desk photographed") >= 6 and 4 < min(low[1:]) < 25, (out, np.round(low))          # low[0]: folded
+    assert min(eye[1:]) > 40, ("the wrist camera on the lower side of the leaning hand", np.round(eye))
+    assert "Clear the desk" in out, "with the plate on the right and the cube on the left there is little room to go down"
+    assert np.hypot(*np.subtract(world.body_xy_yaw()[:2], before[:2])) < 1.0, "the cube was pushed"
     assert "still right" in run("--check")
+    by_sheet = Table.load(path)
+    del by_sheet.report["self"]
+    by_sheet.save(tmp_path / "sheet.json")
+    monkeypatch.setattr(tool, "table_path", lambda rig, real: tmp_path / "sheet.json")
+    assert "made with the sheet" in run("--check"), "no more certain than one photo allows"
+    monkeypatch.setattr(tool, "table_path", lambda rig, real: path)
 
     knock(world, 40, -25, 5, 2)
     with pytest.raises(SystemExit, match="out of date"):
@@ -157,11 +193,11 @@ def test_the_whole_thing(rig, monkeypatch, tmp_path, capsys):
     before = Table.load(path)
     out = run()
     off = landing(world, zero, Table.load(path))
-    assert "touches nothing" in out and off[:, 0].mean() < 2.0, (out, off)
+    assert "touches nothing" in out and off[:, 0].mean() < 2.0 and out.count("close to the desk photographed") >= 6, (out, off)
     assert Table.load(path).zero == before.zero and "still right" in run("--check")
     assert tool.joints_changed(before, {**NOMINAL_CALIBRATION, "elbow_flex": {**NOMINAL_CALIBRATION["elbow_flex"], "homing_offset": -1400}}) and not tool.joints_changed(before, NOMINAL_CALIBRATION)
     folder = sorted((tmp_path / "runs").glob("*_self_calibration"))[-1]
-    assert (folder / "outline.jpg").exists() and len(tool.load(folder)[0]) == 13, "the pictures are kept, to work it out again"
+    assert (folder / "outline.jpg").exists() and len(tool.load(folder)[0]) >= 19, "the pictures are kept, to work it out again"
     world.close()
 
 
@@ -173,8 +209,9 @@ def real():
     return Shots([cv2.imread(str(REAL / f"{i:02d}.jpg")) for i in range(len(readings))], readings[:, :5], readings[:, 5]), raw
 
 
-def placed(table, raw) -> np.ndarray:
-    """That night the arm put the cube down 8 times and the camera saw where it lay: how far apart are the two (mm)?"""
+def placed(table, raw, slips: bool = False) -> np.ndarray:
+    """The arm put the cube down several times and the camera saw where it lay: how far apart are the two (mm)? slips: leave
+    out what letting go shifts it by along the closing direction, always the same."""
     kin, cam, out, seen = Kinematics(outline.ANY_ANGLE, zero_deg=table.zero), table.camera, [], []
     for i, p in enumerate(raw["places"]):
         seen.append(cam.to_robot(cam.to_table([p["seen_px"]])[0]))
@@ -184,8 +221,9 @@ def placed(table, raw) -> np.ndarray:
             o2, r2 = kin.pose(p["pick_joints_deg"])
             local = local + [0.0, float((r2.T @ np.array([*(seen[i - 1] - o2[:2]), 0.0]))[1]), 0.0]
         off, jaw = seen[i] - (o + r @ local)[:2], r[:2, 0] / np.linalg.norm(r[:2, 0])
-        out.append(np.hypot(off @ jaw, off @ [-jaw[1], jaw[0]] if i else 0.0))
-    return np.array(out)
+        out.append((off @ jaw, off @ [-jaw[1], jaw[0]] if i else 0.0))
+    along, across = np.array(out).T
+    return np.hypot(along - (np.median(along) if slips else 0.0), across)
 
 
 def test_real_pictures(real, monkeypatch, tmp_path, capsys):
@@ -199,6 +237,17 @@ def test_real_pictures(real, monkeypatch, tmp_path, capsys):
     off = placed(Table.load(folder / "table.json"), real[1])
     assert "was not changed" in capsys.readouterr().out and off.mean() < 3.5 and off.max() < 5.5, off
     assert (folder / "outline.jpg").exists(), "the picture the text tells the person to look at"
+
+
+def test_pictures_the_tool_took_itself():
+    """Thirteen of the 27 pictures of its first complete run on a real arm, 31 December 2026: folded, four poses in the air,
+    eight close to the desk. Against 13 placements of a cube that it never saw. From the poses in the air alone, the run
+    before, it was 3.1 mm off on average; calibrated by hand 2.5, 6.4 at most."""
+    shots, touches, _ = tool.load(REAL / "arm")
+    near = self_cal.work_out(shots, [], None, **quiet)
+    result = self_cal.work_out(shots, touches, None, near=near.fit, **quiet)
+    off = placed(result.table, json.loads((REAL / "arm" / "shots.json").read_text()), slips=True)
+    assert not result.problem and off.mean() < 2.4 and off.max() < 5.5, (result.problem, np.round(off, 1))
 
 
 def test_real_photo_tells_whether_the_camera_moved(real):

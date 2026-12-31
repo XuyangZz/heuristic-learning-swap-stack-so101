@@ -2,7 +2,8 @@
 
 It poses in the air a dozen times while the overhead camera watches; gso101/outline.py works out from the pictures where
 the camera is and how far off the joints are. Then the closed fingers touch the bare desk lightly in a few places, which
-gives its height. tools/self_calibrate.py runs it.
+gives its height. Last the open hand poses close to the desk, where things are taken: from the air alone the answer would
+have to be carried down 10 cm and more. tools/self_calibrate.py runs it.
 """
 from __future__ import annotations
 
@@ -65,6 +66,73 @@ def record(robot, poses=POSES, say=print) -> Shots:
     return Shots(images, joints, grips)
 
 
+# ---- close to the desk ----
+# As POSES. Leaning, the fingers show from above; upright is how the hand takes things near the arm.
+# On the real arm (31 December 2026, against 19 placements of a cube) the poses in the air alone left the fingers 3.5 mm off on average, with these it was 2.1; calibrated by hand 2.5.
+LEANING = tuple((r, b, h, lean, 90) for r, h, lean in ((200, 24, 30), (240, 26, 45), (285, 26, 45)) for b in range(-45, 46, 15))
+UPRIGHT = tuple((r, b, 16, 0, turn) for i, r in enumerate((165, 195, 225)) for b, turn in zip(range(-45, 46, 15), ((0, 75, -75) * 3)[i:]))
+SO_MANY = 8, 6                              # leaning, upright. Which ones hardly matters, as long as they lie far apart
+ABOVE_MM, TRAVEL_MM = 75.0, 45.0            # where it goes down from; and how high it stays on the way from one to the next: things up to 4 cm may lie about
+
+
+def low_poses(shots: Shots, guess: Guess, so_many=SO_MANY) -> list[tuple]:
+    """Those of LEANING and UPRIGHT with nothing lying under the hand, far from each other, sorted from side to side."""
+    room, out = _room(shots, guess), []
+    for poses, wanted in zip((LEANING, UPRIGHT), so_many):
+        free = [q for q in poses if min(room(q[0], q[1]), room(q[0] - (35 if q[3] else 0), q[1])) > ROOM_MM]
+        out += sorted(_far_apart(free, wanted, start=240), key=lambda q: q[1])[::1 if poses is LEANING else -1]
+    return out
+
+
+def record_low(robot, poses, say=print) -> tuple[list, list]:
+    """Photograph the open hand in these poses. Goes down gently; if it touches something it leaves that pose out. Ends high
+    above the desk. Returns the pictures (see _photo) and the poses they were taken in."""
+    views, taken, local = [], [], grasp_point(OPEN_MM)
+    robot.arm.grip(robot.gripper.pct(OPEN_MM))
+    for k, (radius, bearing, height, lean, turn) in enumerate(poses, 1):
+        b = np.radians(bearing)
+        xy = (PAN_AXIS_X + radius * np.cos(b), radius * np.sin(b))
+        try:
+            above = _above(robot, xy, bearing, lean, turn, local)
+            down = robot._vertical(above, xy, ABOVE_MM, height, local, robot.kin.jaw_yaw_deg(above), lean)
+            _travel(robot, above)
+            if robot._lower(down, TRAVEL_MM)[0].status == "contact":
+                robot._back_up([above] + down)
+                raise SkillError("blocked", "it touched something on the way down")
+        except (Unreachable, SafetyError, SkillError) as exc:
+            say(f"  pose {k} of {len(poses)} close to the desk left out: {exc}")
+            continue
+        view = _photo(robot)
+        robot._go([above], 0.8, tip_min=min(height, robot.env.heights(robot._ref()[:5], robot._gap())[1]) - 4.0, tol=2.5)
+        say(f"  pose {k} of {len(poses)} close to the desk " + ("photographed" if view else "left out: the arm did not come to rest"))
+        if view:
+            views.append(view)
+            taken.append((radius, bearing, height, lean, turn))
+    return views, taken
+
+
+def _above(robot, xy, bearing, lean, turn, local):
+    """The pose over such a place. A leaning hand can turn its wrist either way; the camera on it belongs on the upper side, on the other one it is only 2 cm off the desk."""
+    if not lean:
+        return robot._solve(xy, ABOVE_MM, local, bearing + turn, seed_deg=(-bearing, -20, 40, 50, turn), max_tilt_deg=8.0)
+    for roll in (-88.0, 88.0):
+        for seed in ((0.0, 40.0, 5.0), (-30.0, 62.0, 25.0), (-20.0, 62.0, 0.0)):
+            try:
+                return robot._solve(xy, ABOVE_MM, local, bearing + turn, seed_deg=(-bearing, *seed, roll), lean_deg=lean, max_tilt_deg=3.0, near=True)
+            except Unreachable:
+                continue
+    raise Unreachable(f"cannot lean out to ({xy[0]:.0f}, {xy[1]:.0f}) mm")
+
+
+def _travel(robot, q):
+    """To a pose high above the desk without coming low on the way: straight there, or by way of the ready pose."""
+    low = min(TRAVEL_MM, robot.env.heights(robot._ref()[:5], robot._gap())[1])
+    try:
+        robot._go([q], 0.8, tip_min=low, tol=2.5)
+    except SafetyError:
+        robot._go([robot.ready_pose(grasp_point(OPEN_MM)), q], 0.8, tip_min=low, tol=2.5)
+
+
 def _photo(robot):
     """(picture, joint readings, gripper angle in the model) with the arm standing still, or None if it will not."""
     since = robot.arm.now()
@@ -88,22 +156,34 @@ WANTED, SPARE = 6, 6                        # so many good touches are enough; s
 def free_spots(shots: Shots, guess: Guess) -> list[tuple[int, int]]:
     """Places on the bare desk to touch: (mm from the pan axis, bearing in deg). The first WANTED lie far apart and are
     sorted from one side to the other; then come the spare ones."""
-    camera, free = guess.camera(shots.size), []
+    room = _room(shots, guess)
+    spots = _far_apart([s for s in SPOTS if room(*s) > ROOM_MM], WANTED + SPARE, start=165)
+    return sorted(spots[:WANTED], key=lambda s: s[1]) + spots[WANTED:]
+
+
+def _room(shots: Shots, guess: Guess):
+    """room(mm from the pan axis, bearing): how far that place on the desk is from the nearest thing and from the edge of the picture, mm."""
+    camera, (w, h) = guess.camera(shots.size), shots.size
     away = cv2.distanceTransform((~shots.things).astype(np.uint8), cv2.DIST_L2, 5)             # px to the nearest thing
-    w, h = shots.size
-    for r, b in SPOTS:
-        xy = np.array([PAN_AXIS_X + r * np.cos(np.radians(b)), r * np.sin(np.radians(b))])
+
+    def room(r, b) -> float:
+        xy = PAN_AXIS_X + r * np.cos(np.radians(b)), r * np.sin(np.radians(b))
         u, v = camera.project([[*xy, 0.0]])[0]
         edge = min(u, v, w - u, h - v)
-        if edge > 0 and min(away[int(v), int(u)], edge) * camera.mm_per_px(*xy) > ROOM_MM:
-            free.append((xy, (r, b)))
-    if not free:
+        return float(min(away[int(v), int(u)], edge) * camera.mm_per_px(*xy)) if edge > 0 else 0.0
+
+    return room
+
+
+def _far_apart(places, count: int, start: float) -> list:
+    """So many of these places (mm from the pan axis, bearing, ...), each as far as can be from those before it. The first is the one nearest to straight ahead at start."""
+    if not places:
         return []
-    picked = [min(free, key=lambda s: np.hypot(*(s[0] - [PAN_AXIS_X + 165.0, 0.0])))]
-    while len(picked) < min(WANTED + SPARE, len(free)):
-        picked.append(max(free, key=lambda s: min(np.hypot(*(s[0] - p[0])) for p in picked)))
-    spots = [s for _, s in picked]
-    return sorted(spots[:WANTED], key=lambda s: s[1]) + spots[WANTED:]
+    at = {p: np.array([p[0] * np.cos(np.radians(p[1])), p[0] * np.sin(np.radians(p[1]))]) for p in places}
+    picked = [min(places, key=lambda p: np.hypot(*(at[p] - [start, 0.0])))]
+    while len(picked) < min(count, len(places)):
+        picked.append(max(places, key=lambda p: min(np.hypot(*(at[p] - at[q])) for q in picked)))
+    return picked
 
 
 def touch(robot, spots, say=print) -> list:
@@ -142,28 +222,45 @@ class Result:
 def calibrate(arm, rig: dict, limits_deg, table: Table | None, say=print, seen=lambda shots, touches: None) -> Result:
     """The arm moves. table: the calibration so far; if there is one, only the camera is looked for (nothing is touched),
     else everything is measured. seen(shots, touches) is called as soon as there is something worth keeping."""
-    first = table or Table(rough_camera(rig), rig["arm"].get("zero_guess_deg", (0.0,) * 5))
+    first, touches = table or Table(rough_camera(rig), rig["arm"].get("zero_guess_deg", (0.0,) * 5)), []
     say("the arm poses in the air, the overhead camera watches")
     shots = record(Robot(arm, rig, limits_deg, first), say=say)
-    seen(shots, [])
-    say("working out where the camera is, about half a minute; the arm rests")
+    seen(shots, touches)
+    say("working out roughly where the camera is, some 20 seconds; the arm rests")
     result = work_out(shots, [], table, say)
-    if table is None and not result.problem:
+    if result.problem:
+        return result
+    note, robot = result.note, Robot(arm, rig, limits_deg, result.table)
+    if table is None:
         spots = free_spots(shots, result.fit.guess)
         if len(spots) < PASS["touches"]:
             raise SkillError("crowded", f"only {len(spots)} free places to touch the desk. Clear the desk in front of the arm and start again")
         say("the closed fingers touch the bare desk lightly in a few places")
-        robot = Robot(arm, rig, limits_deg, result.table)
         robot._go(robot.ready_pose(), tol=READY_DEG)
         touches = touch(robot, spots, say)
-        Robot(arm, rig, limits_deg, first).rest()                             # folds up as it did after the pictures
         seen(shots, touches)
+        result = work_out(shots, touches, None, say, result.fit)
+        robot = Robot(arm, rig, limits_deg, result.table)
+    else:
+        robot._go(robot.ready_pose(), tol=READY_DEG)
+    if not result.problem:
+        say("the open hand poses close to the desk and touches nothing")
+        low, taken = record_low(robot, low_poses(shots, result.fit.guess), say)
+        left, right = (sum(side * q[1] >= 15 for q in taken) for side in (1, -1))
+        if len(low) < sum(SO_MANY) / 2 or min(left, right) < 2:
+            note = f"only {len(low)} pictures close to the desk, {left} on the left and {right} on the right: things lie there. Clear the desk and run this again for the last millimetres. " + note
+        shots = shots + low
+    Robot(arm, rig, limits_deg, first).rest()                                 # folds up as it did after the first pictures
+    seen(shots, touches)
+    if not result.problem:
+        say("working out exactly where the camera is")
         result = work_out(shots, touches, table, say, result.fit)
+        result.note = note.strip()
     return result
 
 
 def work_out(shots: Shots, touches, table: Table | None, say=print, near: Fit | None = None) -> Result:
-    """The computing part, also for pictures taken earlier. near: the answer without touches, to go on from."""
+    """The computing part, also for pictures taken earlier. near: an answer from the first of these pictures, to go on from."""
     w, h = shots.size
     old = Guess.of(table) if table else None
     if np.median([a.mean() for a in shots.arm]) < SHOWS:
@@ -172,17 +269,19 @@ def work_out(shots: Shots, touches, table: Table | None, say=print, near: Fit | 
                       "the arm does not show in the pictures: is it in the view of the overhead camera, on a green mat?")
     shape, webcam = ArmShape(shots.size), np.array(WEBCAM) * [w, 1, w, h, 1, 1]
     prior = Guess(np.eye(3), np.zeros(3), webcam, old.zero if old else np.zeros(5))
+    held = {"zero_deg": HELD_DEG} if old else {}
     try:
         free = near or solve(shape, shots, prior=prior if old is None else Guess(np.eye(3), np.zeros(3), webcam))
-        if near:
-            fit = refine(shape, shots, near.guess, touches, prior=prior, rounds=ROUNDS[2:], wobble=near.wobble)
+        if near:                            # more pictures may have come since
+            fit = refine(shape, shots, near.guess, touches, prior=prior, rounds=ROUNDS[2:], wobble=np.vstack([near.wobble, np.zeros((len(shots) - len(near.wobble), 5))]), **held)
         elif old:
             start = Guess(free.guess.R, free.guess.t, free.guess.lens, old.zero.copy(), old.desk)
-            fit = refine(shape, shots, start, prior=prior, zero_deg=HELD_DEG, rounds=ROUNDS[1:])
-            fit.guess.zero[:4] = old.zero[:4]
+            fit = refine(shape, shots, start, prior=prior, rounds=ROUNDS[1:], **held)
         else:
             fit = free
-        two = halves(shape, shots, fit, touches, prior=prior, **({"zero_deg": HELD_DEG} if old else {})) if fit.share > FITS else np.full(len(GRID), 99.0)
+        if old:
+            fit.guess.zero[:4] = old.zero[:4]
+        two = halves(shape, shots, fit, touches, prior=prior, **held) if fit.share > FITS else np.full(len(GRID), 99.0)
     finally:
         shape.close()
     g = fit.guess
@@ -190,7 +289,7 @@ def work_out(shots: Shots, touches, table: Table | None, say=print, near: Fit | 
     report = {"how": "camera only" if old else "everything", "pictures": len(shots), "error_px": round(fit.error_px, 2), "matched": round(fit.share, 2),
               "expected_mm": [round(float(two.mean()), 1), round(float(two.max()), 1)], "touch_error_mm": [round(float(np.mean(np.abs(good))), 2), round(float(np.max(np.abs(good))), 2)] if good else [],
               "time": datetime.now().isoformat(timespec="seconds")}
-    problem = _judge(report, len(good), bool(near))
+    problem = _judge(report, len(good), bool(near) and old is None)
     cam = g.camera(shots.size, table.zero[0] if table else 0.0)
     cam.meta = {"error_px": report["error_px"], "height_mm": round(float(cam.centre[2]), 1), "lean_deg": round(float(np.degrees(np.arccos(np.clip(-cam.R[2, 2], -1, 1)))), 1),
                 "time": report["time"], "how": "self_calibrate"}
@@ -204,7 +303,7 @@ def work_out(shots: Shots, touches, table: Table | None, say=print, near: Fit | 
     new.report["self"] = report
     if table or len(touches):               # complete: the other tools look for this
         new.report["correction"] = {"points": len(shots), "after_mean_mm": report["expected_mm"][0], "after_max_mm": report["expected_mm"][1], "how": "self_calibrate"}
-    apart = float(np.abs(free.guess.zero[:3] - old.zero[:3]).max()) if old else 0.0
+    apart = float(np.abs(free.guess.zero[:3] - old.zero[:3]).max()) if old and not near else 0.0
     note = (f"the joint zeros were kept, but the pictures would rather have one of them {apart:.0f} deg elsewhere. If the arm then reaches too low, too high "
             "or beside things, measure everything again with --all") if apart > STALE_DEG else ""
     return Result(new, fit, shots, [np.asarray(q).tolist() for q in touches], report, problem, note)

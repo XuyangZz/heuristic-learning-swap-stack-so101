@@ -224,6 +224,13 @@ class Shots:
     def __len__(self):
         return len(self.images)
 
+    def __add__(self, views) -> "Shots":
+        """With more pictures: (picture, joint readings, gripper angle) each."""
+        if not views:
+            return self
+        images, joints, grips = zip(*views)
+        return Shots(self.images + list(images), np.vstack([self.readings[:, :5], joints]), np.r_[self.readings[:, 5], grips])
+
 
 def _not_mat(lab, mat) -> np.ndarray:
     """Like vision._unlike_mat, but by colour alone: the arm stands high above the desk and its shadow can be as dark as
@@ -471,10 +478,10 @@ def draw(shape: ArmShape, shots: Shots, i: int, fit: Fit) -> np.ndarray:
 
 
 # ---- is a calibration still right? ----
-# The outline lies further than this from where it should: something moved. On real photos (the authors' arm, 14 pictures) an
+# The outline lies further than this from where it should: something moved. On real photos (the authors' arm, 18 pictures) an
 # untouched camera gave 1 to 4 px and one knocked by 10 px gave 8 to 12. A calibration made with the flat sheet is right on
-# the desk but not up where the arm is: there 2 to 13 px mean nothing.
-MOVED_PX, MOVED_SHEET_PX = 6.0, 16.0
+# the desk but not up where the arm is: there 2 to 18 px mean nothing, and two photos of the same scene can give both.
+MOVED_PX, MOVED_SHEET_PX = 6.0, 30.0
 CLEAR_MATCH = 0.45                          # below this share of the outline on edges, wherever it is put, the photo says nothing
 
 
