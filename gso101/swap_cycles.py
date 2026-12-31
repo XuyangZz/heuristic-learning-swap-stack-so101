@@ -29,9 +29,9 @@ from .swap_keep import BAR_HALF, Keeper
 from .swap_task import LocalSwapBrain, SwapRunner
 
 TROUBLE = (SkillError, SafetyError, Unreachable, RuntimeError)
-STEPS = 8                   # at most this many steps per swap (dragging the box, levelling and reinserting each count as one), then stop
+STEPS = 10                  # at most this many steps per swap (dragging the box, levelling and reinserting each count as one), then stop
 FAILS = 4                   # at most this many mishaps per swap
-DRAGS = 2                   # drag the box at most this many times per swap
+DRAGS = 5                   # drag the box at most this many times per swap; turning one that lies crosswise far out counts too
 WAITS = (0.0, 1.0, 3.0, 10.0, 30.0)         # wait this long (s) before retaking an unclear photo: maybe there was just no image for a moment, or the light flickered
 
 
@@ -41,6 +41,7 @@ class Night:
     def __init__(self, robot, task: dict, say=print):
         self.robot, self.arm, self.task, self.say = robot, robot.arm, task, say
         self.hand = Keeper(robot, task, lambda text: say("    " + text))
+        self.hand.unattended = True
         self.run: SwapRunner | None = None
         self.faults = 0
 
@@ -82,6 +83,7 @@ class Night:
         hand, say, start = self.hand, self.say, self.arm.now()
         out = {"from": None, "to": None, "ok": False, "ready": False, "fixed": [], "why": "", "steps": 0}
         to, felt, last, drags, fails, searched = None, False, "", 0, 0, False
+        hand.forget()                                               # whoever turned the box since: the slots are named afresh
         for step in range(STEPS):
             if fails >= FAILS:
                 break
@@ -107,9 +109,14 @@ class Night:
                 last = ("the slot box is not seen clearly" if what == "blind" else "the bar is not seen") + ": " + "; ".join(scene.notes + [view.note] if view else scene.notes)
                 self.note(what, scene, view, notes=last)
                 break
-            to, felt = to or "left", False
+            far, felt = what == "none" and hand.fetch.able() and hand.far_out(view), False       # too far out to tell which slot the bar is in: fetch it first
+            to = to if far else to or "left"
             try:
-                if what == "none":                                  # nothing in the photo, probably resting crooked on the box: feel above the middle and both ends of both slots
+                if far:
+                    self._drag(view, "is far out", scene)
+                    out["fixed"].append("box fetched from far out")
+                    drags += 1
+                elif what == "none":                                  # nothing in the photo, probably resting crooked on the box: feel above the middle and both ends of both slots
                     searched = True
                     self.note("none", scene, view, notes=view.note)
                     if any(not hand.touch(replace(view, bar=side), off) for off in (0.0, 12.0, -12.0) for side in (to, other(to))):

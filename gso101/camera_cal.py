@@ -146,11 +146,12 @@ def lifted(found, front, camera) -> float:
 
 
 # ---- solve ----
-def _fit(sheets, gap_mm: float, rough: TableCamera):
-    """Solve the lens, the camera pose and where the side sheets lie. Returns (camera, names, per-corner errors)."""
+def _fit(sheets, gap_mm: float, rough: TableCamera, centre_spread: float = 30.0):
+    """Solve the lens, the camera pose and where the side sheets lie. Returns (camera, names, per-corner errors). centre_spread is how
+    far (pixels) the lens centre may move from the rough one."""
     names = ["front", *(n for n in sheets if n != "front")]
     start = np.r_[rough.K[0, 0], rough.K[0, 2], rough.K[1, 2], rough.dist[:2], rough.K[1, 1] / rough.K[0, 0]]
-    spread = np.r_[0.04 * start[0], 30, 30, 0.1, 0.08, 0.02]
+    spread = np.r_[0.04 * start[0], centre_spread, centre_spread, 0.1, 0.08, 0.02]
     fixed = np.array([BASE_FRONT_X_MM + gap_mm + PAGE_MM[1] / 2, 0.0, 0.0])
 
     def world(found, at):                                  # at: sheet centre x, y (mm) and rotation
@@ -184,7 +185,7 @@ def _fit(sheets, gap_mm: float, rough: TableCamera):
     return TableCamera(k, dist, cv2.Rodrigues(rvec)[0], tvec, rough.size), names, off
 
 
-def solve(sheets, gap_mm: float, rough: TableCamera) -> TableCamera:
+def solve(sheets, gap_mm: float, rough: TableCamera, centre_spread: float = 30.0) -> TableCamera:
     """sheets: {"front": (board points, pixels), "left": ..., "right": ...}. gap_mm: from the bottom edge of the front
     sheet to the front edge of the base.
 
@@ -197,9 +198,9 @@ def solve(sheets, gap_mm: float, rough: TableCamera) -> TableCamera:
     height = rough.meta.get("focal_from_height_mm")
     if height is not None:
         rough = with_focal_from_sheet(rough, sheets["front"])
-        first = _fit(sheets, gap_mm, rough)[0]
+        first = _fit(sheets, gap_mm, rough, centre_spread)[0]
         rough = _with_focal(rough, first.K[0, 0] * height / first.centre[2])     # focal length and height go together
-    cam, names, off = _fit(sheets, gap_mm, rough)
+    cam, names, off = _fit(sheets, gap_mm, rough, centre_spread)
     each = {n: float(np.sqrt((d**2).mean())) for n, d in zip(names, off)}
     total = float(np.sqrt(np.mean([v**2 for v in each.values()])))
     worst = max(each, key=each.get)

@@ -86,11 +86,14 @@ class SimWorld:
                  offset_deg=(0.0, 0.0, 0.0, 0.0, 0.0), touch_deg=-44.5, span_deg=130.0, control_hz=50, grip_friction=0.5,
                  cam=REAL_CAM, f=705.3, aspect=1.0101, centre=(679.2, 352.1), dist=(0.158, -0.156, 0.0, 0.0),
                  start_deg=(0.0, -101.0, 93.0, 55.0, 0.0), start_pct=20.0, realtime=False, bodies="", assets="",
-                 joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0):
+                 joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0):
         """Joints are stiff like the real arm's by default; for friction_scale and static see StickyJoints.
 
         loose_base: how many newtons the hand pushing down at 235 mm straight ahead needs to lift the front of the base. 0 means bolted down. The real base just stands there, about 2-3 N;
         once lifted the joint readings do not show it, and the hand is a dozen mm higher than read (recorded on the real arm stacking the tall ring, 2026-12-25).
+
+        base_give: how many degrees a base clamped to the desk edge gives way per N·m the arm leans on it, towards the arm. The joint readings do not show it either; stretched out
+        the hand hangs lower and farther out than read. 0 means rigid. Not measured on the real arm (its front feet moved less than 0.3 degrees when it was stretched to 43 cm, 2026-12-30).
 
         grip_torque: most N·m the gripper servo gives, 0 unlimited. A few seconds into holding something the real arm enters overload protection with a fifth of the force left, and a held ring flips in the fingers when bumped (recorded 2026-12-26).
         With joint_friction (N·m) the old simplified joints are used instead: constant friction, half the real stiffness. Only for a few tests; smooth motion (glide) does not work with them.
@@ -123,7 +126,13 @@ class SimWorld:
           <camera name="top" pos="0 0 1"/><camera name="wrist" pos="0 0 1"/>
         </worldbody>{assets}"""
         rock = f'<joint name="rock" type="hinge" axis="0 1 0" pos="{BASE_REAR / 1000} 0 {z}" range="-0.2 0" limited="true" damping="0.2" armature="0" frictionloss="0"/>' if loose_base else ""
-        m = self.model = load_model(extra, rock)
+        give = "".join(f'<joint name="give_{n}" type="hinge" axis="{axis}" pos="0 0 {z}" stiffness="{1 / np.radians(base_give):.2f}" damping="0.6" armature="0" frictionloss="0"/>'
+                       for n, axis in (("pitch", "0 1 0"), ("roll", "1 0 0"))) if base_give else ""
+        m = self.model = load_model(extra, rock + give)
+        if give:                                       # it sits in a clamp, not on the table: the front going down must not press on the table
+            for g in range(m.ngeom):
+                if m.geom_bodyid[g] == m.body("base").id:
+                    m.geom_contype[g] = m.geom_conaffinity[g] = 0
         d = self.data = mujoco.MjData(m)
         for n in (*ARM, "gripper"):                    # servos are proportional only
             a, kp = m.actuator(n), STIFF if joint_friction is None and n in ARM else 6.6
@@ -192,6 +201,12 @@ class SimWorld:
         mujoco.mju_mat2Quat(q, np.stack([turn[0], -turn[1], -turn[2]], axis=1).ravel())
         self.model.cam_pos[c], self.model.cam_quat[c] = at, q
         self.model.cam_fovy[c] = 2 * np.degrees(np.arctan(RENDER_H / 2 / RENDER_F))
+
+    def hang(self, K, dist, R, t):
+        """Hang the overhead camera elsewhere; what these are, see gso101/table.py."""
+        self.K, self.dist, self.R, self.t = (np.asarray(v, float) for v in (K, dist, R, t))
+        self._aim("top", (-self.R.T @ self.t + [0, 0, self.table_z]) / 1000, self.R)
+        self._map["top"] = self._undistort_map(self.K, self.dist)
 
     def _follow_hand(self):
         """The wrist camera follows the gripper."""

@@ -40,14 +40,19 @@ def rough_guess(world, rng) -> TableCamera:
                         "turn_deg": np.degrees(np.arctan2(world.R[0, 0], -world.R[1, 0])) + rng.uniform(-2, 2)}, (1280, 720))
 
 
-def sim_camera(world, rng, shift=(2.0, -1.5, 0.6)) -> TableCamera:
-    """As on site: the calibration sheet flat in three places, one photo each. shift is how far off the straight-ahead one is placed (mm, mm, degrees)."""
+def sim_camera(world, rng, shift=(2.0, -1.5, 0.6), lens_off=None) -> TableCamera:
+    """As on site: the calibration sheet flat in three places, one photo each. shift is how far off the straight-ahead one is placed (mm, mm, degrees).
+    lens_off holds the lens centre that many pixels off the true one, as flat sheets can leave it: about (13, -31) on the real arm, 2026-12-29. The fit still
+    looks good (0.4 px); the picture is off where no sheet lay, most towards its edges."""
     x, y = PLACES["front"]
     spots = {"front": ((x + shift[0], y + shift[1]), shift[2]),
              **{n: (np.add(PLACES[n], rng.uniform(-20, 20, 2)), rng.uniform(-10, 10)) for n in ("left", "right")}}
     sheets = {n: merge([detect_board(lay(world, *spot))]) for n, spot in spots.items()}
     world.boards = []
-    return solve(sheets, PLACES["front"][0] - PAGE_MM[1] / 2 - BASE_FRONT_X_MM, rough_guess(world, rng))
+    rough = rough_guess(world, rng)
+    if lens_off is not None:
+        rough.K[:2, 2] = world.K[:2, 2] + lens_off
+    return solve(sheets, PLACES["front"][0] - PAGE_MM[1] / 2 - BASE_FRONT_X_MM, rough, 30.0 if lens_off is None else 0.1)
 
 
 def bench_world(table_file, realtime=True):
@@ -59,14 +64,14 @@ def bench_world(table_file, realtime=True):
     return world
 
 
-def build(seed=0, zero=ZERO_ERROR, calibrated=True, say=lambda *_: None, **world_kw):
+def build(seed=0, zero=ZERO_ERROR, calibrated=True, say=lambda *_: None, lens_off=None, **world_kw):
     """Returns (world, robot, rig, task). With calibrated=True the full automatic alignment is run."""
     rng = np.random.default_rng(seed)
     rig, task = sim_rig(), load_yaml("config/tasks/cube_plate.yaml")
     cube_mm = task["objects"]["cube"]["shape"]["size_mm"][0]
     limits = joint_limits(NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"])
     world = SimWorld(cube=(235.0, 70.0, 15.0), plate=(560.0, -250.0), cube_size=cube_mm, offset_deg=zero, **world_kw)
-    table = Table(sim_camera(world, rng))
+    table = Table(sim_camera(world, rng, lens_off=lens_off))
     arm = Executor(world, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["drive_margin_deg"]))
     if calibrated:
         robot = Robot(arm, rig, limits, table)

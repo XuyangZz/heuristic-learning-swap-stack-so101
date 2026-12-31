@@ -171,7 +171,7 @@ def _fit(cam: TableCamera, blob, shape: dict, visible, dim_sides: bool = False, 
         sides = [_fill(crop.shape, (f - [x0, y0] + 0.5) * zoom - 0.5) for f in _side_faces(cam, shape, *p)]
         return max(share_of(np.maximum.reduce([top, *(f for k, f in enumerate(sides) if pick >> k & 1)])) for pick in range(1 << len(sides)))
 
-    middle = cam.to_table([[xs.mean(), ys.mean()]], pts[:, 2].max() / 2)[0]
+    middle = cam.to_table([[xs.mean(), ys.mean()]], pts[:, 2].mean())[0]            # halfway up what is drawn: for a top face alone that is its own height, over a centimetre aside near the edge of the picture
     yaws = [0.0] if shape["type"] == "cylinder" else [0.0, 22.5, 45.0, 67.5] + (
         [] if shape["size_mm"][0] == shape["size_mm"][1] else [90.0, 112.5, 135.0, 157.5])
     start = max(yaws, key=lambda a: overlap((*middle, a)))
@@ -187,8 +187,18 @@ def _fit(cam: TableCamera, blob, shape: dict, visible, dim_sides: bool = False, 
     return float(x), float(y), float((yaw + turn / 2) % turn - turn / 2) if shape["type"] == "box" else 0.0, float(-best.fun), share
 
 
+def _cut_off(cam: TableCamera, shape: dict, x, y, yaw, margin: float = 2.0) -> bool:
+    """Whether part of the thing lies outside the picture. What is out there cannot be compared, so its position would be a guess."""
+    u, v = _silhouette(cam, outline_points(shape), x, y, yaw).T
+    return bool(u.min() < margin or v.min() < margin or u.max() > cam.size[0] - 1 - margin or v.max() > cam.size[1] - 1 - margin)
+
+
 def _scaled(shape: dict, k: float) -> dict:
     return {n: ([v * k for v in x] if n == "size_mm" else x * k if n.endswith("_mm") else x) for n, x in shape.items()}
+
+
+BESIDE_BASE = 90.0          # mm to the left and right of the middle of the base: what is nearer may be the base itself, its clamp or cables
+FROM_X = 70.0               # mm: usually only the desk in front of this line is looked at; with workspace.far_mm also what lies beside the base
 
 
 class Scene:
@@ -206,8 +216,11 @@ class Scene:
         r = max(ws["radius_mm"][1], far) + 120         # a bit beyond reach: things out of reach are still recognised, to say so clearly
         keep = np.zeros(bgr.shape[:2], np.uint8)
         y0, y1 = min(ws["y_mm"][0], -far) - 100, max(ws["y_mm"][1], far) + 100
-        area = np.array([[70, y0], [r + 39, y0], [r + 39, y1], [70, y1]], float)
+        area = np.array([[FROM_X, y0], [r + 39, y0], [r + 39, y1], [FROM_X, y1]], float)
         cv2.fillPoly(keep, [self._outline(area)], 1)
+        if far > ws["radius_mm"][1]:                 # reaching far, the arm turns right round to the sides: the desk beside the base counts too
+            for a, b in ((BESIDE_BASE, y1), (y0, -BESIDE_BASE)):
+                cv2.fillPoly(keep, [self._outline(np.array([[-60, a], [80, a], [80, b], [-60, b]], float))], 1)
         if shadow:
             cv2.fillPoly(keep, [self._outline(np.array(rig["arm_shadow_mm"], float))], 0)
         self.visible = keep
@@ -313,6 +326,9 @@ class Scene:
             better = _fit(self.cam, blob, _scaled(shape, k), self.visible, dim_sides)[3]
             self.notes.append(f"{name}: the outline only matches {score:.2f}" + (
                 f", at {k:.2f} times the configured size it matches {better:.2f}; measure the real object" if better > score + 0.05 else ", it may be partly hidden or not this object"))
+            return None
+        if spec.get("min_visible", 0.9) >= 0.9 and _cut_off(self.cam, shape, x, y, yaw):              # whoever is content with a part of it gets it
+            self.notes.append(f"{name}: partly outside the picture, move it towards the middle")
             return None
         if share < spec.get("min_visible", 0.9):
             self.notes.append(f"{name}: {1 - share:.0%} hidden, move it a little")

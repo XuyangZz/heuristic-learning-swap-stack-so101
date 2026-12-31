@@ -2,6 +2,8 @@
 
 The model only answers what is on the post now, which ring goes on next, and where they are in the photo. When what it
 says disagrees with what is seen locally, nothing moves and it stops to ask the person.
+Where the three parts stand does not matter as long as the arm gets there and the camera sees them: what stands too far
+for the upright hand is first brought nearer.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ from .upright import tidy
 from .task import Runner
 from .vision import Scene
 
+FETCHES = 6             # bring things nearer at most this many times in one run
 NEAR_PX = 28.0          # the model's point counts as right within this many pixels of the position found locally (original photo pixels; a ring is about 45 wide)
 
 
@@ -145,6 +148,7 @@ class StackRunner(Runner):
         self.hand = Stacker(robot, task, say=lambda text: self.say("  " + text))
         self.ahead = None               # what comes next, known without another photo, see _next_view
         self.ends = True                # nothing follows the last ring: fold straight away and check from there. The unattended rounds go on taking the rings off, so they turn this off
+        self.fetches = 0
         self.parts, self.hand.keep = self.hand.parts, self._keep
         if self.folder:
             self.hand.journal = self.folder / "downs.jsonl"
@@ -181,6 +185,9 @@ class StackRunner(Runner):
         if not told:
             self._check_last(view)
         picture, photo = annotate(scene, view, self.parts), Photo(scene)
+        far = [] if told or view.note or self.fetches >= FETCHES else self.hand.out_of_reach(view)
+        if far:
+            return self._fetch(view, far, picture)
         try:
             d = self.brain.decide(photo, scene, view, self.parts, self.task, self.history)
         except BrainError as exc:
@@ -228,6 +235,27 @@ class StackRunner(Runner):
         if self.robot.holding or sum(not h["ok"] for h in self.history) >= MOST:
             return "stopped"
         return status
+
+    def _fetch(self, view: PartsView, far: list, picture) -> str:
+        """Something stands too far for stacking: bring it nearer first. Returns continue, or stopped if that is not possible."""
+        names = ", ".join("post" if n == "peg" else self.parts.names[n] for n in far)
+        self.say(f"too far for stacking: {names}; bringing it nearer first")
+        if self.confirm and not self.confirm(f"bring nearer what stands too far for stacking: {names}"):
+            self._record("declined", picture, {"far": far})
+            return "stopped"
+        self.fetches += 1
+        try:
+            done = self.hand.bring_nearer(view, far)
+        except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
+            self._record("fetch", picture, {"far": far, "ok": False, "result": str(exc)})
+            self.say(f"  {exc}")
+            if getattr(exc, "code", "") in ("out_of_reach", "crowded") and not self.robot.holding and not self.hand.out_of_reach(view, spare=()):
+                self.say("  it can just be reached where it is, so stacking goes on")
+                self.fetches = FETCHES
+                return "continue"
+            return "continue" if getattr(exc, "code", "") in ("blocked", "missed", "dropped") and not self.robot.holding else "stopped"         # look again and try once more
+        self._record("fetch", picture, {"far": far, "ok": True, **done})
+        return "continue"
 
     def _next_view(self, scene, view: PartsView, ring: str, done: dict):
         """One ring just went on and there is another: nothing else has moved, so grab it without moving aside for a photo. Returns the inferred (photo, state); None after the last ring, or when the model looks at the picture."""
@@ -323,7 +351,7 @@ class StackRunner(Runner):
         except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
             self.say(f"  could not measure: {exc}")
             return False
-        found = aim.solve(marks)
+        found = aim.solve(marks, stretch="far" not in self.robot.table.report)
         if self.folder:
             (self.folder / "aim.json").write_text(json.dumps({"marks": marks, "found": found, "falls": self.hand.falls, "correction_before": self.robot.cam.correction.tolist()}, ensure_ascii=False, indent=1), encoding="utf-8")
         (x, y), good = found["shift_mm"], found["used"] >= 4
@@ -334,4 +362,5 @@ class StackRunner(Runner):
 
     def again(self):
         """Start a new run, forgetting the previous one."""
+        self.fetches = 0
         self.history = []

@@ -45,12 +45,24 @@ def detect_board(image):
     return obj.reshape(-1, 3).astype(np.float64), img.reshape(-1, 2).astype(np.float64)
 
 
+# The far correction, measured by tools/calibrate.py far: a smooth quadratic over the desk, in arm coordinates scaled so
+# that the desk in reach spans about -1 to 1. Beyond what was measured it stays at its value on the edge: it never extrapolates.
+MIDDLE_MM, HALF_MM = np.array([250.0, 0.0]), np.array([190.0, 330.0])
+
+
+def smooth(xy) -> np.ndarray:
+    """The terms of the far correction at points xy (n, 2): 1, u, v, u^2, uv, v^2."""
+    u, v = np.clip((np.atleast_2d(np.asarray(xy, float)) - MIDDLE_MM) / HALF_MM, -1.0, 1.0).T
+    return np.stack([np.ones_like(u), u, v, u * u, u * v, v * v], 1)
+
+
 class TableCamera:
-    def __init__(self, k, dist, r, t, size, correction=None, meta=None):
+    def __init__(self, k, dist, r, t, size, correction=None, meta=None, warp=None):
         self.K, self.dist = np.asarray(k, float), np.asarray(dist, float).ravel()
         self.R, self.t, self.size = np.asarray(r, float), np.asarray(t, float).ravel(), tuple(int(s) for s in size)
         self.correction = np.array([[1.0, 0, 0], [0, 1, 0]]) if correction is None else np.asarray(correction, float)
         self.meta = meta or {}
+        self.warp = None if warp is None else np.asarray(warp, float)          # (6, 2) mm, see smooth(); None: not measured
 
     @property
     def centre(self):
@@ -73,11 +85,22 @@ class TableCamera:
         return float(np.linalg.norm(a[0] - [x, y]))
 
     def to_robot(self, xy):
-        """Turn a table position seen by the camera into the arm's own coordinates (after the put-down-and-look correction)."""
-        return self.correction[:, :2] @ np.asarray(xy, float) + self.correction[:, 2]
+        """Turn a table position seen by the camera into the arm's own coordinates (after the put-down-and-look correction). One point, or (n, 2)."""
+        xy = np.asarray(xy, float)
+        p = (self.correction[:, :2] @ xy if xy.ndim == 1 else xy @ self.correction[:, :2].T) + self.correction[:, 2]
+        return p if self.warp is None else p + (smooth(p) @ self.warp).reshape(p.shape)
+
+    def turn_deg(self, xy) -> float:
+        """How far a direction in the photo, at the table position xy, is turned in the arm's coordinates (counterclockwise)."""
+        a = self.correction[:, 0] if self.warp is None else self.to_robot(np.add(xy, (5.0, 0.0))) - self.to_robot(np.add(xy, (-5.0, 0.0)))
+        return float(np.degrees(np.arctan2(a[1], a[0])))
 
     def from_robot(self, xy):
-        return np.linalg.solve(self.correction[:, :2], np.asarray(xy, float) - self.correction[:, 2])
+        p = q = np.asarray(xy, float)
+        if self.warp is not None:
+            for _ in range(8):                          # the correction is small and smooth, so this settles at once
+                q = p - (smooth(q) @ self.warp)[0]
+        return np.linalg.solve(self.correction[:, :2], q - self.correction[:, 2])
 
     def fit_correction(self, seen_xy, robot_xy) -> dict:
         """Fit the correction from pairs of "seen position" and "where the arm actually put it"; returns the leave-one-out error."""
@@ -94,7 +117,7 @@ class TableCamera:
             m = fit(a[keep], b[keep])
             left_out.append(np.linalg.norm(m @ np.r_[a[i], 1.0] - b[i]))
         before = np.linalg.norm(a - b, axis=1)
-        self.correction = fit(a, b)
+        self.correction, self.warp = fit(a, b), None          # a new near calibration: what was measured farther out no longer belongs to it
         stats = {"points": len(a), "before_mean_mm": round(float(before.mean()), 2), "before_max_mm": round(float(before.max()), 2),
                  "after_mean_mm": round(float(np.mean(left_out)), 2), "after_max_mm": round(float(np.max(left_out)), 2)}
         self.meta["correction"] = stats
@@ -102,7 +125,8 @@ class TableCamera:
 
     def to_dict(self):
         return {"K": self.K.tolist(), "dist": self.dist.tolist(), "R": self.R.tolist(), "t": self.t.tolist(),
-                "size": list(self.size), "correction": self.correction.tolist(), "meta": self.meta}
+                "size": list(self.size), "correction": self.correction.tolist(), "meta": self.meta,
+                **({} if self.warp is None else {"warp": self.warp.tolist()})}
 
 
 class Table:
@@ -114,19 +138,21 @@ class Table:
     fingers but a few millimetres off on a desk 15 cm away. Measure it with tools/check_wrist.py; empty means not
     measured."""
 
-    def __init__(self, camera: TableCamera, zero_deg=(0, 0, 0, 0, 0), surface=(0.0, 0.0, 0.0), report=None, wrist=None):
+    def __init__(self, camera: TableCamera, zero_deg=(0, 0, 0, 0, 0), surface=(0.0, 0.0, 0.0), report=None, wrist=None, far_surface=None):
         self.camera, self.zero = camera, [float(v) for v in zero_deg]
         self.surface, self.report, self.wrist = [float(v) for v in surface], report or {}, wrist or {}
+        self.far_surface = None if far_surface is None else [float(v) for v in far_surface]          # see safety.Surface
 
     def save(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"camera": self.camera.to_dict(), "zero_deg": self.zero, "surface": self.surface, "report": self.report, "wrist": self.wrist}
+        data = {"camera": self.camera.to_dict(), "zero_deg": self.zero, "surface": self.surface, "report": self.report, "wrist": self.wrist,
+                **({} if self.far_surface is None else {"far_surface": self.far_surface})}
         path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
     @classmethod
     def load(cls, path):
         d = json.loads(Path(path).read_text(encoding="utf-8"))
         c = d["camera"]
-        cam = TableCamera(c["K"], c["dist"], c["R"], c["t"], c["size"], c["correction"], c["meta"])
-        return cls(cam, d["zero_deg"], d["surface"], d["report"], d.get("wrist"))
+        cam = TableCamera(c["K"], c["dist"], c["R"], c["t"], c["size"], c["correction"], c["meta"], c.get("warp"))
+        return cls(cam, d["zero_deg"], d["surface"], d["report"], d.get("wrist"), d.get("far_surface"))

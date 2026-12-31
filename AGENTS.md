@@ -11,9 +11,9 @@ them one step at a time, in their language (`README.zh-CN.md` is the Chinese REA
   not a yes.
 - Before asking, say what will move, for about how long, what must be off the desk, and how to stop it (the power switch).
 - **Move or release the arm:** `gso101.service run --real --motion`, `gso101.service rest`, `gso101.service release`,
-  `tools/calibrate.py arm`, `tools/calibrate_wrist.py`, `tools/check_wrist.py`, `tools/trials.py go`, `run.py` on the real arm (it can move
+  `tools/calibrate.py arm`, `tools/calibrate.py far`, `tools/calibrate_wrist.py`, `tools/check_wrist.py`, `tools/trials.py go`, `run.py` on the real arm (it can move
   before its first question), and LeRobot's `lerobot-setup-motors` and `lerobot-calibrate`.
-- **Never move it:** `tools/preflight.py` (also with `--servos`), `tools/guide.py`, `tools/find_base.py`,
+- **Never move it:** `tools/preflight.py` (also with `--servos`), `tools/guide.py`, `tools/find_base.py`, `tools/range.py`,
   `tools/calibrate.py check`, `gso101.service run --real` without `--motion`, `gso101.service status`,
   `run.py --look`, and everything with `--sim` or under `sim/`.
 - Set `workspace.far_mm` (reaching farther) only after the person confirms the base is clamped down.
@@ -58,8 +58,10 @@ One step at a time, and one physical action at a time. Check "done when" before 
 | 4 Measure objects | measures with calipers | writes their numbers into the task file, then `measured: true`; never with guessed numbers | preflight: `object sizes, … — measured` |
 | 5 Overhead camera | prints the sheet and checks its 100 mm line, lays it in three places, clicks in the web page | `uv run python tools/guide.py`, afterwards `uv run python tools/find_base.py` | the page shows an error up to 0.6 px; `saved into the calibration file` |
 | 6 Arm calibration (moves) | clears the desk, puts the cube front left, stays at the switch, says yes | service with `--motion`, `uv run python tools/calibrate.py arm`, then `uv run python tools/calibrate.py check` | `passed, you can run the tasks` |
+| Where things may stand (nothing moves) | looks at the picture | `uv run python tools/range.py`; show them the picture it saves and read out its lines (README, "What decides where things may stand") | they know the green area, and what limits it on their rig |
 | 7 Wrist camera (moves; not for task 1) | lays the sheet straight ahead, says yes | `uv run python tools/calibrate_wrist.py` | `saved to config/wrist_camera.json`; in `fingers.jpg` the orange shapes lie on the fingers |
 | 8 Run (moves) | places the objects, takes their hands away, watches, says yes to each run | the README's commands for that task, in its order | `local check: passed` (task 1); `task complete` |
+| Reaching farther (optional; moves) | clamps the base (clamp and cables within 9 cm to either side of its middle), turns the wrist to -90° by hand with the power off and looks at the camera cable, clears everything but the cube out of the red area of `docs/far_cal_layout.jpg`, stays at the switch, says yes | after they confirm the clamp: `far_mm: 420`; `uv run python tools/calibrate.py check` (its orange line shows the area to clear), then `uv run python tools/calibrate.py far` | the last line begins with `passed` |
 | 9 Shut down | | `service rest`, `service release`, `service stop` | `servos released`, `service stopped` |
 | Scored trials (to publish numbers) | places the things as each picture shows, judges each trial | `tools/trials.py plan`, `next`, `go`, `judge`, `report`; run `go` only when they have placed the things and said to go: it moves the arm | every trial of the plan judged |
 

@@ -1,7 +1,7 @@
 """Scored trials to publish: random starting layouts drawn in advance, a frozen version of the code, every trial kept.
 
   python tools/trials.py plan --task cube_plate --n 10    draw the layouts and fix the criterion (commit the code first)
-  python tools/trials.py sim results/<folder>             all of them in simulation
+  python tools/trials.py sim results/<folder> --jobs 4    all of them in simulation
   python tools/trials.py next results/<folder>            real arm: a picture of where the next trial's things go
   python tools/trials.py go results/<folder>              check they are there, then run it (the arm moves)
   python tools/trials.py judge results/<folder> yes|no    what the person at the arm saw; then `next` again
@@ -22,7 +22,9 @@ import os
 import secrets
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
+from multiprocessing import get_context
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -30,9 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-from gso101 import record  # noqa: E402
+from gso101 import reach, record  # noqa: E402
 from gso101.brain import LocalBrain  # noqa: E402
-from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, sizes_measured, table_path  # noqa: E402
+from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, sizes_measured, table_path, wrist_checked  # noqa: E402
 from gso101.film import Film  # noqa: E402
 from gso101.kinematics import PAN_AXIS_X, Unreachable, grasp_point  # noqa: E402
 from gso101.motion import Executor, MotionFault  # noqa: E402
@@ -40,12 +42,13 @@ from gso101.rings import Parts, PartsView, look_at_parts  # noqa: E402
 from gso101.safety import SafetyError  # noqa: E402
 from gso101.service import RemoteArm  # noqa: E402
 from gso101.skills import Robot, SkillError  # noqa: E402
-from gso101.slots import BoxView, Slots, look_at_box, other  # noqa: E402
+from gso101.slots import BoxView, Slots, at, look_at_box, other, polar as distance  # noqa: E402
 from gso101.stack import Stacker  # noqa: E402
 from gso101.stack_task import LocalStackBrain, StackRunner  # noqa: E402
 from gso101.swap import Swapper  # noqa: E402
+from gso101.swap_keep import Keeper  # noqa: E402
 from gso101.swap_task import LocalSwapBrain, SwapRunner  # noqa: E402
-from gso101.table import Table  # noqa: E402
+from gso101.table import Table, TableCamera  # noqa: E402
 from gso101.task import Runner  # noqa: E402
 from gso101.vision import _smooth_lab  # noqa: E402
 
@@ -61,6 +64,8 @@ CRITERIA = {
 NEAR_MM, NEAR_DEG = 12.0, 10.0      # how close to the drawn layout the person has to put things
 AROUND = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))         # a layout is kept only if it can be done anywhere that close
 CALLED = {"peg": "post", "flat": "flat ring", "tall": "tall ring"}
+APART = 70.0                        # middles of the post and the rings at least this far apart, mm
+SPACED = 0.6                        # two spots drawn for the same thing are at least this far apart, in widths of a piece (see spread)
 MAIN = {"cube_plate": "cube", "slot_swap": "box", "ring_stack": "peg"}          # the side this thing is on is the side of the layout
 
 
@@ -134,6 +139,108 @@ def sides(rng, n: int) -> list[int]:
     return [int(v) for v in rng.permutation([1, -1] * (n // 2) + ([int(rng.choice([1, -1]))] if n % 2 else []))]
 
 
+# with the hand allowed to lean out (workspace.far_mm): spread over everything the arm reaches
+def places(robot: Robot, half: float, high: float) -> np.ndarray:
+    """The whole desk where a thing this big can stand, also if the person puts it NEAR_MM off: within the arm's reach, seen whole by the overhead camera, not
+    hidden by the folded arm and not where the hand comes down. Whether the program manages it there is not asked. Rows of (mm from the turning axis, degrees left, cm2)."""
+    from sim.anywhere import free
+    most, step, out = min(90.0, *np.abs(robot.kin.limits[0])), 2.5, []
+    for r in np.arange(reach.NEAREST + 5.0, robot.env.far - 10.0 - NEAR_MM, 10.0):
+        for b in np.arange(-most + step / 2, most, step):
+            if free(robot, at(r, b), half + NEAR_MM, high):
+                out.append((r, b, r * np.radians(step) * 10.0 / 100.0))
+    return np.array(out)
+
+
+def pieces(spots: np.ndarray, n: int) -> list[np.ndarray]:
+    """That area cut into n pieces of the same size: a nearer and a farther half, each from left to right."""
+    spots = spots[np.argsort(spots[:, 0], kind="stable")]
+    near_half, out = np.cumsum(spots[:, 2]) / spots[:, 2].sum() <= (n // 2) / n, []
+    for part, m in ((spots[near_half], n // 2), (spots[~near_half], n - n // 2)):
+        if m:
+            part = part[np.argsort(-part[:, 1], kind="stable")]
+            share = (np.cumsum(part[:, 2]) - part[:, 2] / 2) / part[:, 2].sum()
+            out += [part[(share >= k / m) & (share < (k + 1) / m)] for k in range(m)]
+    return out
+
+
+def spread(rng, n: int, robot: Robot, half: float, high: float) -> np.ndarray:
+    """n random spots for one thing (arm coordinates): one in each of n pieces, all the same size, of the desk it can stand on, and no two of them close together."""
+    from sim.anywhere import free
+    spots, out = places(robot, half, high), []
+    cut, least = pieces(spots, n), SPACED * np.sqrt(100 * spots[:, 2].sum() / n)
+    while len(out) < n:
+        piece = cut[len(out)]
+        for _ in range(60):
+            r, b, _ = piece[rng.choice(len(piece), p=piece[:, 2] / piece[:, 2].sum())]
+            xy = at(r + rng.uniform(-5, 5), b + rng.uniform(-1.25, 1.25))
+            if free(robot, xy, half + NEAR_MM, high) and all(np.hypot(*(xy - o)) >= least for o in out):
+                out.append(xy)
+                break
+        else:
+            out = []                                        # the earlier ones leave no room here
+    return np.array(out)
+
+
+def headings(rng, n: int) -> list[float]:
+    """How far the box is turned from pointing at the arm, for each piece: evenly from -90 to 90 degrees, a large and a small angle by turns, so that both come near and far, left and right."""
+    edges = np.linspace(-90, 90, n + 1)
+    turns = sorted((float(rng.uniform(a, b)) for a, b in zip(edges[:-1], edges[1:])), key=abs)
+    small, large, first = list(rng.permutation(turns[:n // 2])), list(rng.permutation(turns[n // 2:])), int(rng.integers(2))
+    out = []
+    for k in range(n):
+        across, outer = (k, 0) if k < n // 2 else (k - n // 2, 1)
+        wanted, rest = (large, small) if (across + outer + first) % 2 == 0 else (small, large)
+        out.append(float((wanted or rest).pop()))
+    return out
+
+
+def boxes_everywhere(rng, n: int, robot: Robot, task: dict) -> list[dict]:
+    geo = Slots.from_task(task)
+    spots = spread(rng, n, robot, float(np.hypot(*geo.box[:2])) / 2, geo.box[2] + geo.proud)
+    bars, out = rng.permutation((["left", "right"] * n)[:n]), []
+    for xy, turn, bar in zip(spots, headings(rng, n), bars):
+        out.append({"box": xy.round(1).tolist(), "yaw": round((float(distance(xy)[1]) + turn + 180) % 360 - 180, 1), "bar": str(bar)})
+    return [out[i] for i in rng.permutation(n)]
+
+
+def rings_everywhere(rng, n: int, robot: Robot, task: dict) -> list[dict]:
+    """The post spread like that, and likewise each of the rings; which of these spots make up one layout is random too."""
+    hand = Stacker(robot, task)
+    names = ("peg", *hand.parts.order)
+
+    def fits(*spots):
+        if min(np.hypot(*(a - b)) for i, a in enumerate(spots) for b in spots[:i]) < APART + NEAR_MM:
+            return False
+        return not any(hand._in_the_way(PartsView(spots[0] + s, (), {k: p + s for k, p in zip(names[1:], spots[1:])})) for s in np.array(AROUND) * NEAR_MM)
+
+    while True:
+        post, *rings = (list(spread(rng, n, robot, 20.0, hand.parts.top)) for _ in names)
+        out = []
+        for peg in post:
+            left = [(i, j) for i in range(len(rings[0])) for j in range(len(rings[1]))]
+            pair = next((left[k] for k in rng.permutation(len(left)) if fits(peg, rings[0][left[k][0]], rings[1][left[k][1]])), None)
+            if pair is None:
+                break                                       # what is left does not go together: start over
+            out.append(dict(zip(names, (p.round(1).tolist() for p in (peg, *(r.pop(k) for r, k in zip(rings, pair)))))))
+        if len(out) == n:
+            return [out[i] for i in rng.permutation(n)]
+
+
+def leans_out(robot: Robot) -> bool:
+    return robot.env.far > robot.env.ws["radius_mm"][1]
+
+
+def described(name: str, lay: dict) -> str:
+    """Where the things of a layout stand, for a person: distance from the turning axis of the base, direction, how far the box is turned from pointing at the arm."""
+    def where(p):
+        r, b = distance(p)
+        return f"{r / 10:.0f} cm at {abs(b):.0f}° {'left' if b > 0 else 'right'}"
+    if name == "slot_swap":
+        return f"{where(lay['box'])}, turned {(lay['yaw'] - distance(lay['box'])[1] + 90) % 180 - 90:+.0f}°"
+    return ", ".join(f"{CALLED.get(k, k)} {where(lay[k])}" for k in ("cube", "plate", "peg", "flat", "tall") if k in lay)
+
+
 def cube_layout(rng, robot: Robot, task: dict, side: int = 0) -> dict:
     cube, plate = task["objects"]["cube"], task["objects"]["plate"]
     radius, hidden = plate["shape"]["diameter_mm"] / 2, robot.rig["arm_shadow_mm"]
@@ -150,9 +257,9 @@ def cube_layout(rng, robot: Robot, task: dict, side: int = 0) -> dict:
             return {"cube": at.round(1).tolist(), "yaw": round(float(yaw), 1), "plate": onto.round(1).tolist()}
 
 
-def as_on_the_arm(name: str, task: dict) -> dict:
+def as_on_the_arm(name: str, task: dict, rig: dict | None = None) -> dict:
     """The task as the real arm runs it: the wrist turns one way only until its camera cable has been checked on the other."""
-    if name == "slot_swap" and not task["wrist_checked"]:
+    if name == "slot_swap" and not wrist_checked(task, rig or {}):
         task["wrist_sides"] = [1]
     return task
 
@@ -163,10 +270,22 @@ def in_view_from_rest(hand: Swapper, x: float, y: float, yaw: float, bar: str) -
     return hand.seen_past_arm(BoxView(None, np.array([x, y]), yaw, yaw, bar), 10)
 
 
+def rule(name: str, n: int, robot: Robot) -> str:
+    """How draw_layouts spreads them, for the record."""
+    main = CALLED.get(MAIN[name], MAIN[name])
+    if not leans_out(robot) or name == "cube_plate":
+        return f"random, half of them with the {main} on the arm's left and half on its right, in random order"
+    return (f"spread evenly over all of the desk that the arm reaches and the overhead camera shows: that area cut into {n} pieces of the same size, near and far, from left to right, and one random spot for the "
+            f"{main} in each, " + ("headings evenly from -90 to 90 degrees with a large and a small one by turns" if name == "slot_swap" else "likewise for each ring")
+            + ", in random order. Whether the program manages it there was not asked")
+
+
 def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list[dict]:
     from sim.stack import layout as ring_layout          # the simulator's own way of drawing layouts: the same area and checks
     from sim.swap import layout as box_layout
     rng, out = np.random.default_rng(seed), []
+    if leans_out(robot) and name != "cube_plate":
+        return (boxes_everywhere if name == "slot_swap" else rings_everywhere)(rng, n, robot, task)
     hand = Swapper(robot, task) if name == "slot_swap" else Stacker(robot, task) if name == "ring_stack" else None
     for side in sides(rng, n):
         if name == "cube_plate":
@@ -185,14 +304,31 @@ def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list
 
 
 # ---- the arm, real or simulated ----
-def open_sim(name: str, task: dict):
-    """A fresh simulated bench for one trial: (world, robot)."""
+def open_sim(name: str, task: dict, plan: dict):
+    """A fresh simulated bench for one trial of the plan: (world, robot)."""
+    world, robot = _bench(name, task, plan.get("far_mm") or 0.0)
+    if plan.get("camera"):
+        hang_alike(world, robot, plan["camera"])
+    return world, robot
+
+
+def hang_alike(world, robot: Robot, real: dict):
+    """Hang the simulated overhead camera where the real one hung when the layouts were drawn: some of them lie at the edge of its picture. The simulated calibration keeps the error it has."""
+    was, new = robot.cam, TableCamera(real["K"], real["dist"], real["R"], real["t"], real["size"])
+    desk = np.array([[x, y, 0.0] for x in range(140, 421, 40) for y in range(-240, 241, 40)])
+    seen = was.to_robot(was.to_table(TableCamera(world.K, world.dist, world.R, world.t, was.size).project(desk)))
+    new.correction = np.linalg.lstsq(np.c_[desk[:, :2], np.ones(len(desk))], seen, rcond=None)[0].T
+    world.hang(new.K, new.dist, new.R, new.t)
+    robot.cam = robot.table.camera = new
+
+
+def _bench(name: str, task: dict, far_mm: float):
     if name == "slot_swap":
         from sim.swap import bench
-        return bench(task, box=(500.0, 0.0, 0.0))             # out of the way until it is put where the plan says
+        return bench(task, box=(620.0, 0.0, 0.0), far_mm=far_mm)             # out of the way until it is put where the plan says
     if name == "ring_stack":
         from sim.stack import bench
-        return bench(task)
+        return bench(task, far_mm=far_mm)
     from sim.rehearse import ZERO_ERROR
     from sim.world import SimWorld
     rig = sim_rig()
@@ -201,10 +337,11 @@ def open_sim(name: str, task: dict):
     return world, Robot(arm, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"]), Table.load(ROOT / "tests" / "data" / "sim_table.json"))
 
 
-def planning_robot(sim: bool) -> tuple[Robot, Path | None]:
-    """To draw layouts: the calibration files are enough, nothing is opened or moved."""
+def planning_robot(sim: bool, far_mm: float = 0.0) -> tuple[Robot, Path | None]:
+    """To draw layouts: the calibration files are enough, nothing is opened or moved. far_mm only counts in simulation; the real rig has its own."""
     if sim:
         rig = sim_rig()
+        rig["workspace"]["far_mm"] = far_mm
         limits = joint_limits(NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"])
         return Robot(None, rig, limits, Table.load(ROOT / "tests" / "data" / "sim_table.json")), None
     rig = load_rig()
@@ -237,15 +374,19 @@ def put(world, robot: Robot, name: str, lay: dict):
 
 
 # ---- what the photo shows, against the plan ----
-def observe(robot: Robot, name: str, task: dict, scene) -> dict:
+def observe(robot: Robot, name: str, task: dict, scene, lay: dict | None = None) -> dict:
+    """What the photo shows. lay is the layout asked for: a box lying crosswise could be read either way round, its slots are then named as in the plan."""
     spot = lambda p: None if p is None else [round(float(v), 1) for v in p]
     if name == "cube_plate":
         cube, plate = (scene.find(k, task["objects"][k]) for k in ("cube", "plate"))
         return {"cube": spot(cube and robot.cam.to_robot(cube.xy_mm)), "yaw": cube and round(float(cube.yaw_deg), 1),
                 "plate": spot(plate and robot.cam.to_robot(plate.xy_mm))}
     if name == "slot_swap":
-        view = look_at_box(scene, task)
-        return {"box": spot(view and view.xy_mm), "yaw": view and round(float(view.yaw_deg), 1), "bar": view and view.bar}
+        view = look_at_box(scene, task, lay and lay["yaw"])
+        seen = {"box": spot(view and view.xy_mm), "yaw": view and round(float(view.yaw_deg), 1), "bar": view and view.bar}
+        if view and view.bar is None and Keeper(robot, task).far_out(view):
+            seen["unsure"] = view.note                          # no reason to refuse: the program brings the box nearer and looks again
+        return seen
     view = look_at_parts(scene, Parts.from_task(task))
     return {"peg": spot(view.peg), "flat": spot(view.rings.get("flat")), "tall": spot(view.rings.get("tall")), "on": list(view.on)}
 
@@ -267,7 +408,7 @@ def differences(name: str, planned: dict, seen: dict) -> list[str]:
     if name == "slot_swap" and seen.get("box") is not None:
         if abs((seen["yaw"] - planned["yaw"] + 90) % 180 - 90) > NEAR_DEG:
             out.append("turn the box as drawn")
-        if seen["bar"] != planned["bar"]:
+        if seen["bar"] != planned["bar"] and not seen.get("unsure"):
             out.append(f"stand the bar in the {planned['bar']} slot (left and right as seen from the arm)")
     if name == "ring_stack" and seen.get("on"):
         out.append("take the rings off the post")
@@ -319,7 +460,7 @@ def attempt(robot: Robot, name: str, task: dict, folder: Path, say=print) -> str
         run = SwapRunner(robot, LocalSwapBrain(), {**task, "to": "other"}, folder, None, say)
     else:
         run = StackRunner(robot, LocalStackBrain(), task, folder, None, say)
-    status = run.run(10)
+    status = run.run(14)
     if not robot.holding:
         run.hand.rest() if name == "ring_stack" else robot.rest()
     return status
@@ -370,14 +511,18 @@ def make_plan(a):
         raise SystemExit(f"commit the code first (changed: {', '.join(code['changed'] or ['no git repository'])})")
     if not a.sim and not sizes_measured(a.task, task, load_rig()):
         raise SystemExit(f"config/tasks/{a.task}.yaml: measure your objects, then set measured: true")
-    robot, table = planning_robot(a.sim)
+    robot, table = planning_robot(a.sim, a.far)
     if not a.sim:
-        task = as_on_the_arm(a.task, task)
+        task = as_on_the_arm(a.task, task, robot.rig)
+    if leans_out(robot) and not a.sim and task.get("wrist_sides") == [1]:
+        raise SystemExit("the leaning hand turns the wrist to -90 degrees: check the camera cable there with the power off, then set wrist_checked: true in config/rig.local.yaml")
     seed = secrets.randbelow(10**6) if a.seed is None else a.seed
     plan = {"task": a.task, "n": a.n, "seed": seed, "created": datetime.now().isoformat(timespec="seconds"), "commit": code["commit"],
-            "criterion": CRITERIA[a.task], "drawing": f"random, half of them with the {CALLED.get(MAIN[a.task], MAIN[a.task])} on the arm's left and half on its right, in random order",
+            "criterion": CRITERIA[a.task], "drawing": rule(a.task, a.n, robot), "far_mm": robot.rig["workspace"].get("far_mm") or 0.0,
             "decisions": "fixed rules, no neural network", "drawn_for": "simulation" if a.sim else "real desk",
-            "calibration": record.calibration(table) if table else None, "layouts": draw_layouts(a.task, a.n, seed, robot, task)}
+            "calibration": record.calibration(table) if table else None,
+            "camera": None if a.sim else {k: v for k, v in robot.cam.to_dict().items() if k in ("K", "dist", "R", "t", "size")},
+            "layouts": draw_layouts(a.task, a.n, seed, robot, task)}
     folder = RESULTS / f"{datetime.now():%Y%m%d_%H%M%S}_{a.task}"
     folder.mkdir(parents=True)
     (folder / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -386,30 +531,46 @@ def make_plan(a):
     print(f"fix it in the history before the first trial:  git add {folder.relative_to(ROOT)} && git commit -m 'trial plan: {a.task}'")
 
 
+def sim_trial(folder: Path, plan: dict, i: int) -> dict:
+    """Layout i in simulation, on a bench of its own. Returns its line for the record."""
+    name, lay, place = plan["task"], plan["layouts"][i - 1], folder / f"sim_{i:02d}"
+    task = load_yaml(f"config/tasks/{name}.yaml")
+    world, robot = open_sim(name, task, plan)                   # the arm starts folded, as on the real desk
+    line = {"trial": i, "started": datetime.now().isoformat(timespec="seconds"), "judged_by": "simulator", "error": None}
+    start = world.now()
+    try:
+        robot.start()
+        put(world, robot, name, lay)                            # the layouts keep clear of the folded arm
+        line["placed"] = observe(robot, name, task, robot.snap(robot.rig["arm_shadow_mm"]), lay)
+        line["check_would_refuse"] = differences(name, lay, line["placed"])
+        record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, sim=True, trial=i)
+        line["program"] = attempt(robot, name, task, place, say=lambda *_: None)
+    except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
+        line["program"], line["error"] = "broke off", f"{type(exc).__name__}: {exc}"
+    line.update(success=truth(world, name, task, lay), seconds=round(world.now() - start))
+    world.close()
+    return line
+
+
 def run_sim(a):
     folder, plan = load(a.folder)
     check_frozen(plan, a.allow_changes)
-    name, done = plan["task"], rows(folder, "sim")
-    task = load_yaml(f"config/tasks/{name}.yaml")
-    for i in range(len(done) + 1, plan["n"] + 1):
-        lay, place = plan["layouts"][i - 1], folder / f"sim_{i:02d}"
-        world, robot = open_sim(name, task)                  # the arm starts folded, as on the real desk
-        line = {"trial": i, "started": datetime.now().isoformat(timespec="seconds"), "judged_by": "simulator", "error": None}
-        start = world.now()
-        try:
-            robot.start()
-            put(world, robot, name, lay)                      # the layouts keep clear of the folded arm
-            line["placed"] = observe(robot, name, task, robot.snap(robot.rig["arm_shadow_mm"]))
-            line["check_would_refuse"] = differences(name, lay, line["placed"])
-            record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, sim=True, trial=i)
-            line["program"] = attempt(robot, name, task, place, say=lambda *_: None)
-        except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
-            line["program"], line["error"] = "broke off", f"{type(exc).__name__}: {exc}"
-        line.update(success=truth(world, name, task, lay), seconds=round(world.now() - start))
-        world.close()
+    done, jobs = rows(folder, "sim"), getattr(a, "jobs", 1)
+    todo = [i for i in range(1, plan["n"] + 1) if i not in {d["trial"] for d in done}]
+
+    def keep(line):
         done.append(line)
+        done.sort(key=lambda d: d["trial"])
         write_rows(folder, "sim", done)
-        print(f"trial {i}/{plan['n']}: {'success' if line['success'] else 'FAILED'} in {line['seconds']} s" + (f" ({line['error']})" if line["error"] else ""))
+        print(f"trial {line['trial']}/{plan['n']}: {'success' if line['success'] else 'FAILED'} in {line['seconds']} s" + (f" ({line['error']})" if line["error"] else ""), flush=True)
+
+    if jobs > 1:
+        with ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as pool:
+            for ready in as_completed([pool.submit(sim_trial, folder, plan, i) for i in todo]):
+                keep(ready.result())
+    else:
+        for i in todo:
+            keep(sim_trial(folder, plan, i))
     print(f"simulation: {sum(d['success'] for d in done)} of {len(done)}")
 
 
@@ -479,7 +640,7 @@ def show_next(a):
     cv2.imwrite(str(path), picture(robot, name, task, plan["layouts"][i - 1], image), [cv2.IMWRITE_JPEG_QUALITY, 90])
     for text in warnings(robot, plan["layouts"], image) if i == 1 else []:
         print(f"note: {text}")
-    print(f"trial {i} of {plan['n']}: put the things where {path.relative_to(ROOT)} shows, take your hands away, then run\n"
+    print(f"trial {i} of {plan['n']}: {described(name, plan['layouts'][i - 1])}. Put the things where {path.relative_to(ROOT)} shows, take your hands away, then run\n"
           f"  python tools/trials.py go {a.folder}")
 
 
@@ -493,14 +654,20 @@ def go(a):
     if not real:
         print("note: the service is simulated; this does not count as a real-arm result")
     if real:
-        task = as_on_the_arm(name, task)
+        task = as_on_the_arm(name, task, robot.rig)
+    if (plan.get("far_mm") or 0.0) != (robot.rig["workspace"].get("far_mm") or 0.0):
+        raise SystemExit(f"the plan was drawn for workspace.far_mm {plan.get('far_mm') or 0:.0f}, the rig is set to {robot.rig['workspace'].get('far_mm') or 0:.0f}")
+    if real and leans_out(robot) and "far" not in robot.table.report:
+        raise SystemExit("the far part of the desk is not calibrated, out there photo and hand can be a centimetre apart: run tools/calibrate.py far first")
     robot.start()
     if not robot.at_rest():
         raise SystemExit("fold the arm first: python -m gso101.service rest")
     lay = plan["layouts"][i - 1]
-    seen = observe(robot, name, task, robot.snap(robot.rig["arm_shadow_mm"]))
+    seen = observe(robot, name, task, robot.snap(robot.rig["arm_shadow_mm"]), lay)
     if wrong := differences(name, lay, seen):
         raise SystemExit("not started, the layout differs from the plan:\n  " + "\n  ".join(wrong))
+    if seen.get("unsure"):
+        print(f"note: from this far the photo cannot tell which slot the bar is in; it should be the {lay['bar']} one")
     place = folder / f"{i:02d}"
     line = {"trial": i, "started": datetime.now().isoformat(timespec="seconds"), "judged_by": "person", "placed": seen,
             "program": "broke off", "success": None, "error": None, "note": "", "real_arm": bool(real),
@@ -555,13 +722,13 @@ def report_text(folder: Path, plan: dict) -> str:
            *([f"- Calibration files used on the arm: {', '.join(sorted(used))}" + (" (it changed during the batch)" if len(used) > 1 else "")]
              if (used := {d["calibration"] for d in real if d.get("calibration")}) else []),
            *([f"- Real batches of this code before this one: {len(earlier)}" + (" (so this is the first try of this version on the arm)" if not earlier else "")] if real else []),
-           "", "| # | simulation | real arm | program said | s | note |", "|---|---|---|---|---|---|"]
+           "", "| # | layout | simulation | real arm | program said | s | note |", "|---|---|---|---|---|---|---|"]
     mark = lambda d: "–" if d is None else "yes" if d["success"] else "**no**"
     for i in range(1, plan["n"] + 1):
         s = next((d for d in sim if d["trial"] == i), None)
         r = next((d for d in real if d["trial"] == i), None)
         note = "; ".join(x for x in ((r or {}).get("note"), (r or {}).get("error")) if x)
-        out.append(f"| {i} | {mark(s)} | {mark(r)} | {(r or {}).get('program', '–')} | {(r or {}).get('seconds', '–')} | {note} |")
+        out.append(f"| {i} | {described(plan['task'], plan['layouts'][i - 1]) if plan.get('layouts') else '–'} | {mark(s)} | {mark(r)} | {(r or {}).get('program', '–')} | {(r or {}).get('seconds', '–')} | {note} |")
     return "\n".join(out) + "\n"
 
 
@@ -580,11 +747,13 @@ def main():
     s.add_argument("--n", type=int, default=10)
     s.add_argument("--seed", type=int, help="default: drawn at random and recorded")
     s.add_argument("--sim", action="store_true", help="draw for the simulated desk (no calibration of yours needed)")
+    s.add_argument("--far", type=float, default=0.0, metavar="MM", help="with --sim: how far the hand may lean out, as workspace.far_mm; layouts then cover all of that (tasks 2 and 3)")
     s.add_argument("--allow-changes", action="store_true", help="development only: the plan does not name a clean version")
     for name in ("sim", "next", "go", "judge", "report"):
         s = sub.add_parser(name)
         s.add_argument("folder")
         if name == "sim":
+            s.add_argument("--jobs", type=int, default=1, help="this many layouts at the same time (each needs about 2 GB)")
             s.add_argument("--allow-changes", action="store_true", help="development only")
         if name == "judge":
             s.add_argument("verdict", choices=["yes", "no"])

@@ -59,12 +59,13 @@ def scatter(world, hand: Stacker, rng=None) -> dict:
     return spots
 
 
-def bench(task, parts=None, drift=0.0, seed=0, world_type=RingWorld, **kw):
+def bench(task, parts=None, drift=0.0, seed=0, world_type=RingWorld, far_mm=0.0, **kw):
     """Returns (world, robot) with all three things placed far away first. The arm has zero errors and uses a calibration result computed beforehand.
 
-    drift is how many mm everything shifted after calibration (random direction, with a little rotation).
+    drift is how many mm everything shifted after calibration (random direction, with a little rotation). far_mm: how far out the hand may lean, see workspace.far_mm.
     """
     rig = sim_rig()
+    rig["workspace"]["far_mm"] = far_mm
     away = dict(peg=(560.0, 0.0), rings={"flat": (560.0, 80.0), "tall": (560.0, -80.0)})
     world = world_type(parts=parts or Parts.from_task(task), offset_deg=ZERO_ERROR, seed=seed, **{**away, **kw})
     arm = Executor(world, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["drive_margin_deg"]))

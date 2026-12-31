@@ -95,15 +95,18 @@ def measure(hand, say=print) -> list[dict]:
     return marks
 
 
-def solve(marks: list[dict]) -> dict:
-    """How much the photo is shifted (mm), rotated (degrees) and stretched left-right (ratio) against the hand overall. A measurement that disagrees with the rest is automatically down-weighted."""
+def solve(marks: list[dict], stretch: bool = True) -> dict:
+    """How much the photo is shifted (mm), rotated (degrees) and stretched left-right (ratio) against the hand overall. A measurement that disagrees with the rest is automatically down-weighted.
+
+    stretch False: only shift and rotation, which is what a bump does. For when the scale has been measured over the whole reach already (tools/calibrate.py far):
+    judged from a few places near the arm, a stretch of 4 % was a mistake of 12 mm at 40 cm (2026-12-30)."""
     at, seen, grip = (np.array([m[k] for m in marks], float) for k in ("hand_mm", "seen_mm", "grip"))
     middle, off = seen.mean(0), ((seen - at) * grip).sum(1)
     side = np.c_[-(seen - middle)[:, 1], (seen - middle)[:, 0]]             # where each point moves for a small rotation
     rows, weight = np.c_[grip, (side * grip).sum(1), (seen - middle)[:, 1] * grip[:, 1]], np.ones(len(marks))
     for _ in range(30):
         w = np.sqrt(weight)[:, None]
-        a = np.vstack([rows * w, [0, 0, NOISE / np.radians(SPIN), 0], [0, 0, 0, NOISE / STRETCH]])
+        a = np.vstack([rows * w, [0, 0, NOISE / np.radians(SPIN), 0], [0, 0, 0, NOISE / (STRETCH if stretch else 1e-6)]])
         found = np.linalg.lstsq(a, np.r_[off * w[:, 0], 0.0, 0.0], rcond=None)[0]
         left = np.abs(rows @ found - off)
         weight = 1 / (1 + (left / NOISE)**2)

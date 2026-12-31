@@ -10,7 +10,7 @@ bar: {length_mm: 38, thick_mm: 8, height_mm: 30}
 sticker: {colour: blue, length_mm: 10, width_mm: 6}                 # optional: in bad light, stick a piece of tape like this on the middle of the top of the bar
 wrist_sides: [1, -1]   # which way the wrist may turn to grasp, the first is tried first. 1 is the direction used in manual teaching (about +83 degrees), -1 the other one
 wrist_checked: false   # whether your wrist camera cable is long enough on the -1 side. With the power off, turn the wrist to -90 degrees by hand; if the cable is not taut, set true; until then the real arm only uses 1
-max_box_turn_deg: 60   # if the long side of the slot is turned more than this away from facing the base, left and right cannot be told apart, so do nothing
+max_box_turn_deg: 90   # the box may be turned by any angle; set less to have it refuse a box whose slots point farther away from the base than this
 moved_ok_mm: 25        # the box is not fixed and each swap drags it a few mm to a cm; beyond this it was dragged away and does not count as success
 
 feel:                  # handling parameters, may need tuning on the real arm

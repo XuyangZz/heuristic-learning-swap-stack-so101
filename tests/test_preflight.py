@@ -18,6 +18,8 @@ DONE = {"linux": True, "settings": True, "arm_file": True, "top": True, "wrist":
     ("slot_swap", {"desk": False}, "step 8: run it"),
     ("ring_stack", {"desk": False}, "tools/check_wrist.py --save"),
     ("ring_stack", {"overhead": False, "arm": False}, "step 5"),
+    ("cube_plate", {"far": False}, "tools/calibrate.py far"),
+    ("cube_plate", {"far": False, "arm": False}, "step 6"),
 ])
 def test_names_the_first_thing_still_missing(task, missing, says):
     assert says in next_step(task, {**DONE, **missing})

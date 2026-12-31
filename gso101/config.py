@@ -59,6 +59,11 @@ def sizes_measured(task_name: str, task: dict, rig: dict) -> bool:
     return bool(task.get("measured", True)) or task_name in rig.get("measured_tasks", [])
 
 
+def wrist_checked(task: dict, rig: dict) -> bool:
+    """Whether the wrist camera's cable is long enough with the wrist turned to -90 degrees: wrist_checked: true in the task file or in rig.local.yaml."""
+    return bool(task.get("wrist_checked") or rig.get("wrist_checked"))
+
+
 def sim_rig() -> dict:
     """What the simulator and the tests use, whatever your local files say: the shared settings with the reference
     wrist camera mounted."""

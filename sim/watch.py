@@ -4,6 +4,7 @@
   python -m sim.watch --calibrate          watch the automatic arm calibration first (about 4 minutes), then pick and place
   python -m sim.watch --task slot_swap     watch task 2: moving the bar to the other slot
   python -m sim.watch --task ring_stack    watch task 3: stacking the rings (Tower of Hanoi)
+  python -m sim.watch --task slot_swap --far     tasks 2 and 3 with things put anywhere the arm reaches: the hand leans out and fetches them first
 
 Listens on this machine only. To watch from another computer, forward the port with ssh -L 8765:localhost:8765.
 """
@@ -29,7 +30,7 @@ from gso101.swap_task import LocalSwapBrain, SwapRunner
 from gso101.table import Table
 from gso101.task import Runner
 from gso101.webview import Viewer, serve
-from sim import stack as stacking
+from sim import anywhere, stack as stacking
 from sim.rehearse import ZERO_ERROR
 from sim.rings import RingWorld
 from sim.slots import SlotWorld
@@ -66,6 +67,9 @@ PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>SO-101 sim
   if(s.photo!==photo&&s.photo>0){photo=s.photo;$("photo").src="/photo?"+photo}}catch(e){$("score").textContent="disconnected"} setTimeout(poll,300)}
  poll();
 </script></html>"""
+
+
+AWAY = (620.0, 0.0)         # table coordinates, mm: beyond the arm's reach, for clearing the desk
 
 
 class Screen(Viewer):
@@ -192,7 +196,7 @@ def play(screen, world, robot, task, times=None):
 
 
 def play_swap(screen, world, robot, task, times=None):
-    """Lays the slot box out at random every time, position and angle."""
+    """Lays the slot box out at random every time, position and angle; anywhere the arm reaches if the hand may lean out."""
     class Show(SwapRunner):
         def _picture(self, scene, view):
             picture = super()._picture(scene, view)
@@ -206,13 +210,18 @@ def play_swap(screen, world, robot, task, times=None):
     run = Show(robot, LocalSwapBrain(), task, confirm=lambda text: screen.say(text) or True,
                say=lambda text: None if text.startswith("[") else screen.say(text))
     while times is None or screen.tries < times:
-        run.hand.aside()                # move aside first so the box does not appear under the fingers
-        x, y, yaw, bar = layout(rng, run.hand)
+        if run.hand.fetch.able():       # fold up with nothing in the way, then the box goes anywhere
+            world.set_box(*AWAY, 0.0, "left")
+            robot.rest()
+            x, y, yaw, bar = anywhere.box_anywhere(rng, robot, run.hand.geo)
+        else:
+            run.hand.aside()            # move aside first so the box does not appear under the fingers
+            x, y, yaw, bar = layout(rng, run.hand)
         world.set_box(x, y, yaw, bar)
         screen.tries += 1
         screen.say(f"── run {screen.tries}: ({x:.0f}, {y:.0f}) mm, heading {yaw:.0f} degrees ──")
         run.again()
-        if run.run(4) == "done":
+        if run.run(anywhere.STEPS) == "done":
             screen.good += 1
         elif robot.holding:
             screen.say("the bar is still held; releasing it and laying out again")
@@ -238,11 +247,16 @@ def play_stack(screen, world, robot, task, times=None):
 
     run.hand.look = seen
     while times is None or screen.tries < times:
-        stacking.scatter(world, run.hand, rng)
+        if run.hand.fetch.able():
+            world.lay(peg=AWAY, flat=(AWAY[0], AWAY[1] + 80), tall=(AWAY[0], AWAY[1] - 80))
+            robot.rest()
+            world.lay(**{n: tuple(robot.cam.from_robot(p)) for n, p in anywhere.parts_anywhere(rng, robot, run.hand).items()})
+        else:
+            stacking.scatter(world, run.hand, rng)
         screen.tries += 1
         screen.say(f"── run {screen.tries}, random layout ──")
         run.again()
-        if run.run(6) == "done":
+        if run.run(anywhere.STEPS) == "done":
             screen.good += 1
         elif robot.holding:
             screen.say("a ring is still held; releasing it and laying out again")
@@ -250,19 +264,22 @@ def play_stack(screen, world, robot, task, times=None):
         robot.arm.idle(1.5)
 
 
-def start_stack(screen):
+def start_stack(screen, far=False):
     task = load_yaml("config/tasks/ring_stack.yaml")
-    world, robot = stacking.bench(task, drift=2.0, world_type=lambda **kw: WatchRings(screen, **kw))
+    world, robot = stacking.bench(task, drift=1.0 if far else 2.0, world_type=lambda **kw: WatchRings(screen, **kw), far_mm=anywhere.FAR if far else 0.0)
     world._camera.lookat[:] = [0.2, 0.0, 0.04]
-    screen.distance, screen.azimuth, screen.elevation = 0.55, 215.0, -22.0
+    screen.distance, screen.azimuth, screen.elevation = 0.85 if far else 0.55, 215.0, -32.0 if far else -22.0
     return world, robot, task
 
 
-def start_swap(screen):
+def start_swap(screen, far=False):
     rig, task = sim_rig(), load_yaml("config/tasks/slot_swap.yaml")
+    rig["workspace"]["far_mm"] = anywhere.FAR if far else 0.0
+    if far:
+        task["wrist_sides"] = [1, -1]
     world = WatchSlots(screen, task, offset_deg=ZERO_ERROR)
     world._camera.lookat[:] = [0.2, 0.0, 0.04]
-    screen.distance, screen.azimuth, screen.elevation = 0.42, 205.0, -32.0
+    screen.distance, screen.azimuth, screen.elevation = 0.85 if far else 0.42, 205.0, -32.0
     arm = Executor(world, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["drive_margin_deg"]))
     return world, Robot(arm, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"]), Table.load(ROOT / "tests" / "data" / "sim_table.json")), task
 
@@ -306,6 +323,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--task", choices=["cube_plate", "slot_swap", "ring_stack"], default="cube_plate")
     p.add_argument("--calibrate", action="store_true", help="watch the automatic arm calibration first (pick-and-place only)")
+    p.add_argument("--far", action="store_true", help="things anywhere the arm reaches, with the hand leaning out (slot_swap and ring_stack)")
     p.add_argument("--port", type=int, default=8765)
     a = p.parse_args()
     screen = Screen()
@@ -316,9 +334,9 @@ def main():
     print(f"\nOpen  http://localhost:{a.port}  in a browser\n\nNothing moves until the page is open. Press Ctrl+C when done.\n", flush=True)
     try:
         if a.task == "slot_swap":
-            play_swap(screen, *start_swap(screen))
+            play_swap(screen, *start_swap(screen, a.far))
         elif a.task == "ring_stack":
-            play_stack(screen, *start_stack(screen))
+            play_stack(screen, *start_stack(screen, a.far))
         else:
             play(screen, *start(screen, a.calibrate))
     except KeyboardInterrupt:

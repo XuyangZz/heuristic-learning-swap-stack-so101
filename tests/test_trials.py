@@ -5,7 +5,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gso101.config import load_yaml
+from gso101 import reach
+from gso101.config import ROOT, load_yaml
+from gso101.slots import Slots
+from gso101.table import Table
+from sim import anywhere
 from tools import trials
 
 
@@ -30,6 +34,85 @@ def test_as_many_layouts_on_the_left_as_on_the_right(name):
     assert sum(left) == 2
     orders = {tuple(trials.sides(np.random.default_rng(s), 10)) for s in range(20)}
     assert all(sum(o) == 0 for o in orders) and len(orders) > 15 and abs(sum(trials.sides(np.random.default_rng(1), 5))) == 1
+
+
+@pytest.fixture(scope="module")
+def leaning():
+    return trials.planning_robot(sim=True, far_mm=420.0)[0]
+
+
+@pytest.mark.parametrize("name", ["slot_swap", "ring_stack"])
+def test_with_the_far_reach_the_layouts_cover_all_of_it(leaning, name):
+    """The user, 2026-12-31: ten layouts within 25 cm test only part of what the arm can do; spread them over all of it, near and far, left and right, large and small angles."""
+    task = load_yaml(f"config/tasks/{name}.yaml")
+    layouts = trials.draw_layouts(name, 10, 3, leaning, task)
+    assert layouts == trials.draw_layouts(name, 10, 3, leaning, task) != trials.draw_layouts(name, 10, 4, leaning, task)
+    geo = Slots.from_task(load_yaml("config/tasks/slot_swap.yaml"))
+    half, high = (np.hypot(*geo.box[:2]) / 2, geo.box[2] + geo.proud) if name == "slot_swap" else (20.0, 60.0)
+    for thing in ("box",) if name == "slot_swap" else ("peg", "flat", "tall"):
+        spots = np.array([lay[thing] for lay in layouts])
+        r, b = np.array([trials.distance(p) for p in spots]).T
+        cells = [(k, *trials.at(*c[:2])) for k, piece in enumerate(trials.pieces(trials.places(leaning, half, high), 10)) for c in piece]
+        nearest = [cells[int(np.argmin([np.hypot(*(p - c[1:])) for c in cells]))][0] for p in spots]
+        assert len(set(nearest)) >= 9, nearest                  # one in each piece; at a border the nearest cell may be the neighbour's
+        assert min(np.hypot(*(p - q)) for i, p in enumerate(spots) for q in spots[:i]) > 70
+        for side in (1, -1):
+            assert (r[b * side > 25] > 320).any() and (r[b * side > 0] < 310).any(), (r, b)
+        assert all(anywhere.free(leaning, p + np.array(o) * trials.NEAR_MM, half, high) for p in spots for o in trials.AROUND)
+    if name == "slot_swap":
+        turn = np.array([(lay["yaw"] - trials.distance(lay["box"])[1] + 180) % 360 - 180 for lay in layouts])
+        assert (np.histogram(turn, np.linspace(-90, 90, 11))[0] == 1).all(), turn
+        for part in (b > 0, b < 0, r > 315, r < 315):
+            assert (np.abs(turn[part]) > 45).any() and (np.abs(turn[part]) < 45).any(), (turn, part)
+        assert sorted(lay["bar"] for lay in layouts) == ["left"] * 5 + ["right"] * 5
+    else:
+        assert all(np.hypot(*np.subtract(lay[p], lay[q])) > 80 for lay in layouts for p, q in (("peg", "flat"), ("peg", "tall"), ("flat", "tall")))
+
+
+def test_a_plan_for_the_real_desk_is_tried_under_its_camera():
+    """The real camera hangs differently from the simulated one: a box it just sees whole could be cut off in the simulation."""
+    task = load_yaml("config/tasks/slot_swap.yaml")
+    hung = reach.moved(Table.load(ROOT / "tests" / "data" / "real_table.json").camera, 20.0, 15.0, 80.0)
+    camera = {k: v for k, v in hung.to_dict().items() if k in ("K", "dist", "R", "t", "size")}
+    world, robot = trials.open_sim("slot_swap", task, {"far_mm": 420.0, "camera": camera})
+    robot.start()
+    for r, b, turn in ((330.0, 86.0, 20.0), (400.0, -80.0, -60.0), (240.0, 62.0, 80.0)):
+        lay = {"box": trials.at(r, b), "yaw": b + turn, "bar": "left"}
+        assert anywhere.free(robot, lay["box"], 45.0, 41.0)
+        trials.put(world, robot, "slot_swap", lay)
+        seen = trials.observe(robot, "slot_swap", task, robot.snap(robot.rig["arm_shadow_mm"]), lay)
+        assert trials.differences("slot_swap", lay, seen) == [] and np.hypot(*np.subtract(seen["box"], lay["box"])) < 3.0, (lay, seen)
+
+
+def test_a_slot_that_cannot_be_told_from_afar_does_not_hold_up_the_trial():
+    """At the far corners the top of the bar covers just the white wall beside its slot, and the empty slot then looked as white (2026-12-31, simulation: once in 80 layouts the wrong slot was
+    read, and the trial could not have been started). Near the arm the photo has to show it."""
+    task = load_yaml("config/tasks/slot_swap.yaml")
+    world, robot = trials.open_sim("slot_swap", task, {"far_mm": 420.0})
+    robot.start()
+    told = []
+    for r, b, turn, bar in ((349.0, -77.0, 20.0, "right"), (324.0, -79.0, 10.0, "right"), (308.0, -76.0, 20.0, "left"), (388.0, -71.0, 68.0, "right"), (240.0, 40.0, 30.0, "left")):
+        lay = {"box": trials.at(r, b), "yaw": b + turn, "bar": bar}
+        trials.put(world, robot, "slot_swap", lay)
+        seen = trials.observe(robot, "slot_swap", task, robot.snap(robot.rig["arm_shadow_mm"]), lay)
+        assert trials.differences("slot_swap", lay, seen) == [], (lay, seen)
+        told.append(seen["bar"])
+    assert None in told[:4] and told[4] == "left", told
+    assert "stand the bar" in trials.differences("slot_swap", lay, {**seen, "bar": None})[0]
+
+
+def test_far_trials_need_the_far_calibration(tmp_path, monkeypatch, leaning):
+    plan = {"task": "ring_stack", "n": 1, "seed": 1, "created": "t", "commit": "abc", "criterion": "c", "far_mm": 420.0, "layouts": [{}]}
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    monkeypatch.setattr(trials, "check_frozen", lambda plan: None)
+    monkeypatch.setattr(trials.record, "committed", lambda path: True)
+    monkeypatch.setattr(trials, "real_robot", lambda: (leaning, None, True))
+    with pytest.raises(SystemExit, match="tools/calibrate.py far"):
+        trials.go(SimpleNamespace(folder=str(tmp_path)))
+    monkeypatch.setattr(trials, "real_robot", lambda: (trials.planning_robot(sim=True)[0], None, True))
+    with pytest.raises(SystemExit, match="drawn for workspace.far_mm 420"):
+        trials.go(SimpleNamespace(folder=str(tmp_path)))
+    assert not (tmp_path / "real.jsonl").exists()
 
 
 def test_a_wrong_layout_is_refused_with_how_to_move_it():
@@ -57,7 +140,7 @@ def test_the_report_counts_every_trial_and_marks_the_first_try(tmp_path):
     assert "cube on the rim" in text and "first try of this version" in text
 
 
-def test_a_trial_in_simulation_is_recorded(tmp_path):
+def test_a_trial_in_simulation_is_recorded(tmp_path, monkeypatch):
     folder = tmp_path / "plan"
     folder.mkdir()
     robot, _ = trials.planning_robot(sim=True)
@@ -68,6 +151,9 @@ def test_a_trial_in_simulation_is_recorded(tmp_path):
     line = trials.rows(folder, "sim")[0]
     assert line["success"] and line["check_would_refuse"] == [] and line["judged_by"] == "simulator"
     assert json.loads((folder / "sim_01" / "run.json").read_text())["brain"] == "local"
+    monkeypatch.setattr(trials, "sim_trial", lambda *_: pytest.fail("that layout has been done"))
+    trials.run_sim(SimpleNamespace(folder=str(folder), allow_changes=True))
+    assert trials.rows(folder, "sim") == [line]
     with pytest.raises(SystemExit, match="not the version in the plan"):
         trials.check_frozen({"commit": "0" * 40})
 

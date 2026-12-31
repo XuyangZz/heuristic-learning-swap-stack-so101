@@ -23,7 +23,7 @@ from .safety import SafetyError
 from .skills import SkillError
 from .stack import Stacker
 from .stack_task import StackRunner
-from .unstack import clear
+from .unstack import clear, in_reach
 from .upright import can_rise, tidy
 
 WARM, COOL = 52, 44         # rest when a servo reaches WARM degrees, continue once cooled to COOL
@@ -63,7 +63,7 @@ def _misplaced(hand) -> bool:
     return v is not None and not hand.robot.holding and len(v.on) > 0 and tuple(v.on) != hand.parts.order[:len(v.on)]
 
 
-def cycle(robot, brain, task: dict, folder: Path | None, rng, say=print, steps: int = 8) -> dict:
+def cycle(robot, brain, task: dict, folder: Path | None, rng, say=print, steps: int = 14) -> dict:
     """One round: put both rings on, check with a photo, then take them off and set them out again. Returns a record; ready says whether the next round can follow.
     If something fell over it tidies up by itself and goes on stacking; what was tidied is noted in tidied."""
     run, now = StackRunner(robot, brain, task, folder, None, say), robot.arm.now
@@ -141,6 +141,17 @@ def _bare(hand, rng, say) -> bool:
         if view is None or not view.on:
             return True                                             # an unclear photo is left for the first round to report
         say(f"still on the post: {', '.join(hand.parts.names[n] for n in view.on)}; taking them off before starting")
+        for _ in range(MESS + 1):                                   # too far out for the upright hand: bring the post nearer first, with the rings on it
+            if not hand.fetch.able() or in_reach(hand, view):
+                break
+            try:
+                hand.fetch.bring(view)
+            except SkillError as exc:
+                say(f"  {exc}")
+                if hand.robot.holding or exc.code not in ("blocked", "missed", "dropped"):
+                    break
+            hand.fresh, seen = False, hand.look()[1]
+            view = view if seen is None else seen
         for left in range(MESS, -1, -1):
             off = clear(hand, rng, say)
             if off["ok"] or not left or not recover(hand, say, []):

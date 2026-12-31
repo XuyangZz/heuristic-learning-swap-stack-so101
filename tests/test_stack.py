@@ -1850,4 +1850,4 @@ def test_a_ring_beyond_the_upright_hand_is_brought_nearer_first(rings_bench, mon
     said = []
     hand.say = said.append
     hand.stack(hand.look()[1], "flat")
-    assert world.stacked() == ["flat"] and any("too far for the upright hand" in line for line in said), said
+    assert world.stacked() == ["flat"] and any("bringing it nearer" in line for line in said), said

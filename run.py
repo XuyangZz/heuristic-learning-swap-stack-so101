@@ -40,7 +40,7 @@ import cv2
 from gso101 import record
 from gso101.anything_task import GeminiMoveBrain, MoveRunner
 from gso101.brain import BrainError, GeminiBrain, LocalBrain
-from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, sizes_measured, table_path
+from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, sizes_measured, table_path, wrist_checked
 from gso101.cycles import run_cycles
 from gso101.film import Film
 from gso101.skills import Robot, SkillError
@@ -104,7 +104,7 @@ def main():
     p.add_argument("--brain", choices=["local", "gemini"], default="local")
     p.add_argument("--sim", action="store_true", help="run the simulation in this process, no service needed")
     p.add_argument("--yes", action="store_true", help="do not ask before each step. On a real arm only after several successful runs")
-    p.add_argument("--steps", type=int, default=10)
+    p.add_argument("--steps", type=int, default=14, help="at most this many steps per run; bringing one thing nearer is one step, putting one ring on another")
     p.add_argument("--rest", action="store_true", help="go back to the rest pose when done")
     p.add_argument("--to", choices=["other", "left", "right"], default="other", help="task 2: which slot to insert into")
     p.add_argument("--times", type=int, default=1, help="tasks 2 and 3: how many times in a row")
@@ -168,7 +168,7 @@ def main():
         rig = load_rig() if real else sim_rig()
         if info["real"] and not sizes_measured(a.task, task, rig):
             raise SystemExit(f"config/tasks/{a.task}.yaml still has sizes that were not measured. Measure them with calipers, fill them in, then set measured: true")
-        if info["real"] and swap and not task["wrist_checked"]:
+        if info["real"] and swap and not wrist_checked(task, rig):
             task["wrist_sides"] = [1]           # the camera cable has not been checked on the other side yet
         if not info["motion"] and not a.look:
             raise SystemExit("the arm service is read-only, it cannot run tasks")
@@ -178,6 +178,8 @@ def main():
         table = Table.load(path)
         if "correction" not in table.report:
             raise SystemExit("only the camera is calibrated, not the arm yet. Run tools/calibrate.py arm first")
+        if rig["workspace"].get("far_mm") and "far" not in table.report:
+            print("note: workspace.far_mm is set, but the far part of the desk is not calibrated (tools/calibrate.py far): out there the hand may be a centimetre off")
         limits = joint_limits(load_calibration(setting(rig, "follower.calibration")) if real else NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"])
         robot = Robot(arm, rig, limits, table)
         if real and stack:

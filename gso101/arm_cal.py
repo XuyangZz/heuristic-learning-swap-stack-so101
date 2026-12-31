@@ -181,7 +181,7 @@ def fit(limits_deg, touches, places, prior=((0, 0, 0, 0, 0), 5.0)) -> dict:
 def apply_touches(robot_table, limits_deg, touches):
     """With touches only, fix the pitch zeros and desk height first, for a steadier first grasp."""
     r = fit(limits_deg, touches, [], _prior(robot_table))
-    robot_table.zero, robot_table.surface = r["zero_deg"], [r["table_z_mm"], 0.0, 0.0]
+    robot_table.zero, robot_table.surface, robot_table.far_surface = r["zero_deg"], [r["table_z_mm"], 0.0, 0.0], None
     robot_table.report["touch"] = {k: r[k] for k in ("zero_deg", "table_z_mm", "touch_error_mm")}
     return r
 
@@ -194,7 +194,9 @@ def apply_all(table, limits_deg, touches, places):
     tips = [kin.point(q, (-8.9, 0.0, TIP_Z)) for q in touches]
     table.surface = list(Surface.fit(tips).coef)
     cam = table.camera
-    cam.correction = np.array(r["rigid"])
+    cam.correction, cam.warp = np.array(r["rigid"]), None
+    table.far_surface = None
+    table.report.pop("far", None)                                  # measured on top of the old calibration: run calibrate.py far again
     robot_xy = [np.array(xy) for xy in r["placed_xy"]]
     seen = [p["seen_mm"] for p in places]
     rigid_err = [np.linalg.norm(cam.to_robot(s) - x) for s, x in zip(seen, robot_xy)]

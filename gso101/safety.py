@@ -5,6 +5,8 @@ import numpy as np
 
 from .kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, Kinematics
 
+BESIDE = 30.0           # mm beyond radius_mm[0]: with workspace.far_mm a fingertip may work beside the base if it stays this far out. In the model the hand is then at least 3 cm from the base
+
 
 class SafetyError(RuntimeError):
     """The path leaves the safe area, refused."""
@@ -15,14 +17,32 @@ class Surface:
 
     Small joint zero errors make the same table come out at different heights in different places, so a plane is used
     instead of a constant.
+
+    The plane is measured near the arm. far, measured with the hand leaning out (tools/calibrate.py far), adds
+    (a + b sin(bearing)) mm for every 100 mm beyond FROM: stretched out, the arm hangs lower than it reads. Without it
+    nothing is added.
     """
 
-    def __init__(self, coef=(0.0, 0.0, 0.0)):
+    FROM, TO = 260.0, 430.0          # mm from the pan axis; farther than TO it stays what it is there
+
+    def __init__(self, coef=(0.0, 0.0, 0.0), far=None):
         self.coef = tuple(float(c) for c in coef)
+        self.far = None if far is None else tuple(float(c) for c in far)
+
+    @classmethod
+    def beyond(cls, x, y):
+        """(how many times 100 mm beyond FROM, sine of the bearing)."""
+        dx, y = np.asarray(x, float) - PAN_AXIS_X, np.asarray(y, float)
+        r = np.hypot(dx, y)
+        return (np.clip(r, cls.FROM, cls.TO) - cls.FROM) / 100.0, y / np.maximum(r, 1e-6)
 
     def z(self, x, y):
         c0, cx, cy = self.coef
-        return c0 + cx * np.asarray(x, float) + cy * np.asarray(y, float)
+        plane = c0 + cx * np.asarray(x, float) + cy * np.asarray(y, float)
+        if self.far is None:
+            return plane
+        w, side = self.beyond(x, y)
+        return plane + w * (self.far[0] + self.far[1] * side)
 
     @classmethod
     def fit(cls, points_mm) -> "Surface":
@@ -46,7 +66,8 @@ class Envelope:
         tips = [p + r @ np.array(v) for v in ((FIXED_FACE_X - 1.0, 0, TIP_Z), (FIXED_FACE_X + gap_mm, 0, TIP_Z))]
         return tips[0], min(float(t[2] - self.surface.z(t[0], t[1])) for t in tips)
 
-    def check(self, path_deg, gap_mm: float = 30.0, tip_min_mm: float | None = None) -> None:
+    def check(self, path_deg, gap_mm: float = 30.0, tip_min_mm: float | None = None, moving: bool = False) -> None:
+        """Raises SafetyError if the path is not safe. moving: the path starts where the arm is now and is about to be followed; if a fingertip is there a few mm too near the base, it may leave."""
         path = np.atleast_2d(np.asarray(path_deg, float))
         if path.shape[1] != 5 or not np.all(np.isfinite(path)):
             raise SafetyError("a path must be finite numbers of shape (n, 5)")
@@ -65,6 +86,10 @@ class Envelope:
                 raise SafetyError(f"the fingertip is only {start:.1f} mm above the table and this path does not lift it")
             floor = start
         r_lo, r_hi = self.ws["radius_mm"][0], self.far
+        first = self.heights(path[0], gap_mm)[0]
+        clear, now = r_lo + BESIDE, float(np.hypot(first[0] - PAN_AXIS_X, first[1]))
+        if moving and clear - 8.0 < now < clear:      # closing on something beside the base can leave a fingertip a hair too near: from there it may leave, but not get nearer
+            clear = now - 0.5
         for q in path:
             tip, height = self.heights(q, gap_mm)
             radius = float(np.hypot(tip[0] - PAN_AXIS_X, tip[1]))
@@ -74,7 +99,7 @@ class Envelope:
                 raise SafetyError(f"fingertip height {height:.0f} mm above the maximum")
             if not r_lo - 25 <= radius <= r_hi + 25:      # the bounds are for the grasp point, the fingertip gets 25 mm of margin
                 raise SafetyError(f"fingertip {radius:.0f} mm from the pan axis, outside the workspace")
-            if self.far > self.ws["radius_mm"][1] and radius >= r_lo + 60:       # reaching far: to the sides too, well clear of the base
+            if self.far > self.ws["radius_mm"][1] and radius >= clear:       # reaching far: to the sides too, clear of the base
                 if tip[0] < -25 or abs(tip[1]) > self.far + 25:
                     raise SafetyError(f"fingertip at ({tip[0]:.0f}, {tip[1]:.0f}), outside the workspace")
             elif tip[0] < self.ws["x_min_mm"] - 25 or not self.ws["y_mm"][0] - 25 <= tip[1] <= self.ws["y_mm"][1] + 25:
@@ -85,7 +110,7 @@ class Envelope:
         r = float(np.hypot(x - PAN_AXIS_X, y))
         near = (self.ws["radius_mm"][0] <= r <= self.ws["radius_mm"][1] and x >= self.ws["x_min_mm"]
                 and self.ws["y_mm"][0] <= y <= self.ws["y_mm"][1])
-        leaning = self.far > self.ws["radius_mm"][1] and self.ws["radius_mm"][0] + 60 <= r <= self.far and x >= 0.0
+        leaning = self.far > self.ws["radius_mm"][1] and self.ws["radius_mm"][0] + BESIDE + 5.0 <= r <= self.far and x >= 0.0
         return near or leaning
 
 

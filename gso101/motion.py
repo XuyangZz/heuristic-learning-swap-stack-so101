@@ -70,7 +70,7 @@ class _Track:
         self.k, self.t, self.dt = 0, 0.0, dt
         self.contact, self.settle_s, self.quiet = contact, 0.4 if gentle else settle_s, 0
         self.gentle, self.tol, self.stall, self.peak = gentle, tol, stall, 0.0
-        self.press = None if press is None else (np.asarray(press[0], float), float(press[1]))
+        self.press = None if press is None else (np.asarray(press[0], float), float(press[1]), float(press[2]) if len(press) > 2 else 15.0)
         self.trace, self.behind, self.steady = [], [], None
         self.slow = None             # the slowly changing part of the error: gravity drift from the change of pose, not a collision
 
@@ -81,7 +81,7 @@ class _Track:
         Real joints have a lot of friction: for a second or two after starting or reversing the lag keeps rising, and
         that is not a contact. So a steady stretch (0.8 s) must be seen first.
         """
-        rise, limit = self.press            # rise: mm the fingertip rises per degree of each joint
+        rise, limit, most = self.press      # rise: mm the fingertip rises per degree of each joint; most: this many mm behind is too much in any case
         self.trace.append([*ref.tolist(), *measured.tolist()])
         self.behind.append(float(rise @ (measured - ref)))
         n = int(0.8 / self.dt)
@@ -92,7 +92,7 @@ class _Track:
             if abs(ends[0] - ends[1]) < 0.35 and np.ptp(part) < 1.2:
                 self.steady = float(np.median(part))
         now = np.mean(self.behind[-4:])
-        return self.steady is not None and now - self.steady > limit or now - min(self.behind) > 15.0
+        return self.steady is not None and now - self.steady > limit or now - min(self.behind) > most
 
     def push(self, force_deg, expected):
         """What is left after removing normal following error and gravity drift. On contact the error jumps."""
@@ -588,8 +588,8 @@ class Executor:
         tol_deg is the arrival accuracy, settle_tol_deg from the config if not given.
         With stall_deg > 0, stop when the absolute error of a moving joint exceeds it, also returning contact. Used when
         turning back and forth: at a reversal servo friction flips and the "sudden increase" test of contact misfires.
-        press=(mm the fingertip rises per degree of each joint, how many mm behind to stop) for gentle touching; the
-        result then carries the full trace.
+        press=(mm the fingertip rises per degree of each joint, how many mm behind to stop, how many mm behind it may be
+        in any case while a joint still sticks, 15 if left out) for gentle touching; the result then carries the full trace.
         """
         path = densify(np.vstack([self.ref[None, :5], np.atleast_2d(path_deg)]))[1:]
         scale = float(np.clip(speed_scale * self.speed_scale, 0.05, 1.0))

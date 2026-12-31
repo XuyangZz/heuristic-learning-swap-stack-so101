@@ -20,12 +20,14 @@ from .kinematics import PAN_AXIS_X, Unreachable, grasp_point
 from .safety import SafetyError, densify
 from .skills import SkillError
 from .slot_eye import SURE
-from .slots import BoxView, look_at_box, other
+from .fetch import BoxFetch
+from .slots import SIDES, BoxView, at, other, polar, turned
 from .swap import BUMP, CARRY, NEAR_DEG, NOOK, START_SWEEP, Seat, Swapper
 from .vision import _clean, _silhouette, outline_points
 
 NEAR_FAR = (168.0, 220.0)       # with the box centre in this range of distance from the base axis (mm), a few mm of drift during swaps still leaves it reachable
 LEAST_TURN, MOST_TURN = 4.0, 48.0           # slot long side turned from "facing the base" towards the side the wrist has room for. Too little: wrist near its limit; too much: box so slanted it is hard to see and swap
+FAR_OUT = (250.0, 55.0)         # beyond this distance (mm) or direction (degrees) the box is not dragged by the upright hand but fetched by the leaning one
 HOME = (197.0, 25.0)            # where to drag the box: distance (mm) and turn (degrees), leaving over 20 degrees and 20 mm to drift either way
 WIDEST = 45.0                   # keep the box within this many degrees left and right
 SWEEP = 42.0                    # at travel height the hand keeps at least this far (mm) from other things
@@ -40,8 +42,9 @@ GROUND, ROOMY = 8.0, 9.0        # gripping the bar on the table: first go down t
 TRIES = 3                       # if the bar does not go in, level and retry at most this many times
 
 
-def others(scene, view: BoxView | None, geo) -> np.ndarray:
-    """Where on the table there are things other than the slot box, whatever they are (post, rings, cubes...); all must be avoided. Returns points (x, y) in robot coordinates."""
+def others(scene, view: BoxView | None, geo, reach: float = 0.0) -> np.ndarray:
+    """Where on the table there are things other than the slot box, whatever they are (post, rings, cubes...); all must be avoided. Returns points (x, y) in robot coordinates.
+    reach: how far from the base axis the hand gets, mm."""
     cam = scene.cam
     mask = cv2.morphologyEx(_clean(scene.unlike > 1.3), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)) & scene.visible        # thin things do not count: with the arm to the right, a stretch of black cable shows next to the base
     if view is not None:
@@ -53,17 +56,8 @@ def others(scene, view: BoxView | None, geo) -> np.ndarray:
     v, u = np.nonzero(np.isin(labels[::3, ::3], [i for i in range(1, n) if stats[i, 4] > 120]))
     if not len(u):
         return np.zeros((0, 2))
-    p = cam.to_table(np.c_[u, v] * 3.0) @ cam.correction[:, :2].T + cam.correction[:, 2]
-    return np.unique(np.round(p[np.hypot(p[:, 0] - PAN_AXIS_X, p[:, 1]) < 340] / 4) * 4, axis=0)             # one point per 4 mm cell is enough
-
-
-def polar(xy) -> tuple[float, float]:
-    """Distance from the base axis (mm) and direction (degrees, left positive)."""
-    return float(np.hypot(xy[0] - PAN_AXIS_X, xy[1])), float(np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)))
-
-
-def at(r: float, b: float) -> np.ndarray:
-    return np.array([PAN_AXIS_X + r * np.cos(np.radians(b)), r * np.sin(np.radians(b))])
+    p = cam.to_robot(cam.to_table(np.c_[u, v] * 3.0))
+    return np.unique(np.round(p[np.hypot(p[:, 0] - PAN_AXIS_X, p[:, 1]) < max(340.0, reach + 40.0)] / 4) * 4, axis=0)             # one point per 4 mm cell is enough
 
 
 def leftward(yaw: float) -> np.ndarray:
@@ -78,6 +72,8 @@ class Keeper(Swapper):
         self.before = np.zeros((0, 2))          # what was on the table while the bar was still in a slot; none of it counts when looking for the bar
         self.where: BoxView | None = None       # where the box was in the last photo
         self.stood = None                       # where the bar last stood on the table
+        self.fetch = BoxFetch(self)                # brings the box in when it stands beyond the upright hand
+        self.unattended = False                 # swapping over and over with nobody there, see swap_cycles.py
 
     # ---- photos ----
     def look(self, home: bool = False):
@@ -88,7 +84,8 @@ class Keeper(Swapper):
 
     def _noticed(self, scene, view) -> None:
         """Note where the box and other things are, then decide which side the arm moves aside to: nothing may be swept on the way; if both will do, go left."""
-        self.clutter = others(scene, view, self.geo)
+        if not self.ahead:                      # with the hand up straight ahead, part of the arm itself would count as another thing: what was there before still holds
+            self.clutter = others(scene, view, self.geo, self.robot.env.far)
         if view is not None:
             self.where = view
             if view.bar:
@@ -97,8 +94,19 @@ class Keeper(Swapper):
             self.away = max(sides, key=lambda a: min(self._side_gap(view.xy_mm, a), SWEEP))        # if both are wide enough, go left; if neither, take the wider one
 
     def _way_home_clear(self, view) -> bool:
-        """Between swaps nobody is there to help, so the photo has to show the whole table, a dropped bar included: from the ready pose the arm would hide part of it and be taken for another thing itself. Turn aside as before."""
-        return False
+        """With nobody there to help, between swaps the photo has to show the whole table, a dropped bar included: from the ready pose the arm would hide part of it and be taken for another thing itself. Then turn aside.
+        Otherwise go straight home, if nothing else stands on the way or where the hand folds."""
+        here = self.kin.point(self.robot._ref()[:5], self.local)[:2]
+        return not self.unattended and not self._ahead() and self._gap_on_way(here, at(self.robot.rig["arm"]["ready_radius_mm"], 0.0)) >= SWEEP
+
+    def _ahead(self) -> bool:
+        """Whether something other than the box stands where the fingers sweep low when the arm folds or unfolds straight ahead."""
+        far, half = START_SWEEP[0] - 8, START_SWEEP[1] - 4              # that area had 14 mm of margin; here edges of objects are measured, so use up some of it
+        return bool(len(self.clutter) and ((self.clutter[:, 0] < far) & (np.abs(self.clutter[:, 1]) < half)).any())
+
+    def _things(self, view) -> list:
+        """The box and everything else on the table; how high the others are is not known, so as high as the tallest thing of the three tasks."""
+        return super()._things(view) + [(x, y, 4.0, HIGH[0] - 15.0) for x, y in self.clutter]
 
     def _hides(self, xy, away: float, half: float = 36.0) -> bool:
         """Whether the arm, moved aside towards away, hides something standing at xy. half is how far that thing extends from its middle, plus some margin; the default is for the box."""
@@ -141,6 +149,22 @@ class Keeper(Swapper):
         return float(np.hypot(*(self.clutter - p).T).min()) if len(self.clutter) else np.inf
 
     # ---- is the box well placed ----
+    def misplaced(self, view: BoxView) -> str:
+        """Why the bar cannot be swapped where the box stands now, for a person to read; empty if it can."""
+        if self.fetch.able() and self.far_out(view):
+            return "is far out"
+        try:
+            for bar in [view.bar] if view.bar else SIDES:
+                self.plan(replace(view, bar=bar), other(bar))
+        except SkillError as exc:
+            return {"turn_box": "is turned so that the wrist would hit its limit", "too_close": "is too close to the base"}.get(exc.code, "is out of the upright hand's reach")
+        return ""
+
+    def far_out(self, view: BoxView) -> bool:
+        """Too far, or too far to the side, for the upright hand to do anything with the box."""
+        r, b = polar(view.xy_mm)
+        return r > FAR_OUT[0] or abs(b) > FAR_OUT[1]
+
     def awkward(self, view: BoxView) -> str:
         """What is wrong with where the box is: it cannot be swapped now, or would no longer be after drifting a few mm or degrees. Returns an empty string if nothing is wrong."""
         bad = self._bad(view, np.asarray(view.xy_mm, float), view.yaw_deg)
@@ -156,13 +180,17 @@ class Keeper(Swapper):
     def _bad(self, view: BoxView, xy, yaw: float, slack: float = 0.0, fussy: bool = True) -> str:
         """slack is extra margin (mm and degrees) when choosing a new place. With fussy=False only check that swapping works and the photo sees it, not how folding the arm would go."""
         r, b = polar(xy)
-        turn, side = (yaw - b + 90) % 180 - 90, self.task["wrist_sides"][0]     # the angle the first-choice wrist side likes: just short of straight it hits the limit; turned 20-30 degrees outwards is the roomiest
+        turn, side = turned(xy, yaw), self.task["wrist_sides"][0]     # the angle the first-choice wrist side likes: just short of straight it hits the limit; turned 20-30 degrees outwards is the roomiest
         if not LEAST_TURN + slack / 2 <= -turn * side <= MOST_TURN - slack:
             return f"has its slots turned {turn:.0f} degrees, the wrist is close to its limit"
         if not NEAR_FAR[0] + slack <= r <= NEAR_FAR[1] - slack:
             return "is too close to the base" if r < 190 else "is too far from the base"
         if abs(b) > WIDEST - slack:
             return "is too far to the side"
+        return self._in_a_bad_spot(view, xy, yaw, slack, fussy)
+
+    def _in_a_bad_spot(self, view: BoxView, xy, yaw: float, slack: float = 0.0, fussy: bool = True) -> str:
+        """What is around that place: whether the arm would hide the box there or touch it when unfolding, or something else is in the way. An empty string if it is fine."""
         if fussy and any(self._in_the_way(replace(view, xy_mm=xy + [0.0, d], yaw_deg=yaw)) for d in (-6.0 - slack, 6.0 + slack)):
             return "is right in front of the folded gripper"
         l, w, _ = self.geo.box
@@ -195,7 +223,10 @@ class Keeper(Swapper):
                         if not self._bad(view, xy, yaw, 1.0 if slack is None else slack, slack is not None):
                             out.append((float(np.hypot(*(xy - view.xy_mm))) + 0.5 * abs(r - HOME[0]), tuple(xy), yaw))
             for _, xy, yaw in sorted(out):
-                yield np.array(xy), yaw
+                near = view.yaw_deg + (yaw - view.yaw_deg + 90) % 180 - 90          # the box may head either way there: turn it the shorter way, or if the wrist cannot, the longer
+                yield np.array(xy), near
+                if abs(near - view.yaw_deg) > 45:
+                    yield np.array(xy), near + (180 if near < view.yaw_deg else -180)
 
     # ---- dragging the box ----
     def _handle(self, view: BoxView, side: int):
@@ -205,10 +236,10 @@ class Keeper(Swapper):
         for bend in (0.0, -3.0, 3.0, -6.0, 6.0, -9.0, 9.0):
             yaw = view.yaw_deg + 90 + bend
             try:
-                hover = self._solve(xy, robot.travel, yaw, (-polar(xy)[1], 15, 45, 60, 83 * side), self.wide)
+                hover = self._solve(xy, robot.travel, yaw, (-polar(xy)[1], 15, 45, 60, self._wrist_guess(side, xy, view.yaw_deg)), self.wide)
                 low = self._line(hover, xy, robot.travel, geo.box[2] + f["above_mm"], yaw, self.wide)[-1]
                 above = self._keep_elbow(xy, robot.travel - geo.box[2], yaw, low, self.wide)
-                if hover[4] * side > 0 and self._to_base(self._keep_elbow(xy, f["above_mm"], yaw, above, self.wide)) >= NOOK[0]:
+                if hover[4] * side > -20 and self._to_base(self._keep_elbow(xy, f["above_mm"], yaw, above, self.wide)) >= NOOK[0]:
                     return xy, yaw, above
             except Unreachable:
                 continue
@@ -229,7 +260,10 @@ class Keeper(Swapper):
         return path
 
     def drag(self, view: BoxView) -> dict:
-        """The box is badly placed or has drifted far: grip the bar standing in it as a handle, without pulling it out, drag the box to the nearest good place and let go. A new photo is needed afterwards."""
+        """The box is badly placed or has drifted far: grip the bar standing in it as a handle, without pulling it out, drag the box to the nearest good place and let go. A new photo is needed afterwards.
+        Beyond the upright hand it is fetched with the hand leaning, see fetch.py, if workspace.far_mm allows that."""
+        if self.fetch.able() and self.far_out(view):
+            return self._brought(view, self.fetch.bring(view))
         if self.robot.holding or view.bar is None:
             raise SkillError("unclear", view.note or "something is in the hand, cannot drag the box")
         geo, chosen, why = self.geo, None, "cannot reach the bar"
@@ -249,8 +283,10 @@ class Keeper(Swapper):
                     continue
             if chosen:
                 break
+        if not chosen and self.fetch.able():
+            return self._brought(view, self.fetch.bring(view))
         if not chosen:
-            raise SkillError("out_of_reach", f"the slot box is at ({view.xy_mm[0]:.0f}, {view.xy_mm[1]:.0f}) mm and cannot be dragged back: {why}")
+            raise SkillError("out_of_reach", f"the slot box is at ({view.xy_mm[0]:.0f}, {view.xy_mm[1]:.0f}) mm and cannot be dragged back: {why}" + ("" if self.fetch.able() else ". To let the hand lean out farther see the README, Reaching farther"))
         way, to, yaw = chosen
         self.say(f"holding the bar as a handle, dragging the box to ({to[0]:.0f}, {to[1]:.0f}), turning {yaw - view.yaw_deg:+.0f} degrees")
         self._grasp(view, view.bar, way)
@@ -270,7 +306,16 @@ class Keeper(Swapper):
         self.sunk, self.seen, self.rock = [], [], []
         self._follow_slot(seat)
         self._release(view.bar)
+        self.facing = yaw                                               # it was turned knowingly: the slots keep their names
+        self.box, self.seats = replace(view, xy_mm=np.asarray(to, float), yaw_deg=yaw), {}
         return {"to_mm": np.round(to, 1).tolist(), "turn_deg": round(yaw - view.yaw_deg, 1)}
+
+    def _brought(self, view: BoxView, done: dict) -> dict:
+        """The leaning hand towed the box by its bar, or turned it where it stands: note about where it is now, so that the next photo can be taken without turning aside if it is seen past the arm."""
+        yaw = view.yaw_deg if self.facing is None else self.facing
+        xy = np.asarray(done["to_mm"], float) - leftward(yaw) * self.geo.y(view.bar or view.maybe or "left") if "to_mm" in done else view.xy_mm
+        self.box, self.seats = replace(view, xy_mm=np.asarray(xy, float), yaw_deg=yaw), {}
+        return done
 
     @staticmethod
     def _thin(q, path) -> list:
@@ -352,7 +397,7 @@ class Keeper(Swapper):
         robot.holding = None
         q = robot._ref()[:5]
         x, now, up = self.kin.pose(q)[1][:2, 0], self.kin.jaw_yaw_deg(q), self._up(q, self.local)
-        clear = self.kin.point(q, self.local)[:2] - x / np.hypot(*x) * 0.6 * self.feel["side_mm"]
+        clear = self.kin.point(q, self.local)[:2] - x / np.hypot(*x) * 0.6 * self.side_mm
         self._slide(now, (clear, up), (clear, up + 22.0), point=self.local)
         q = robot._ref()[:5]
         self._glide(robot._vertical(q, clear, self._tip(q), robot.travel, self.local, now, lean=self._lean(q)), speed=0.5)
@@ -375,7 +420,7 @@ class Keeper(Swapper):
         xy = np.asarray(cam.to_robot(found.xy_mm), float)
         if len(self.before) and np.hypot(*(self.before - xy).T).min() < 14:
             return None
-        return xy, found.yaw_deg + float(np.degrees(np.arctan2(cam.correction[1, 0], cam.correction[0, 0])))
+        return xy, found.yaw_deg + cam.turn_deg(found.xy_mm)
 
     def _pick_up(self, xy, along: float) -> None:
         """Pick up the bar standing on the table. along is the heading of its long side.
@@ -597,9 +642,7 @@ class Keeper(Swapper):
         """Fold back to the rest position. If something in front would be touched while folding, stay aside and return False."""
         if self.robot.at_rest():
             return True
-        far, half = START_SWEEP[0] - 8, START_SWEEP[1] - 4              # that area had 14 mm of margin; here edges of objects are measured, so use up some of it
-        ahead = len(self.clutter) and bool(((self.clutter[:, 0] < far) & (np.abs(self.clutter[:, 1]) < half)).any())
-        if self.where is None or self._in_the_way(self.where) or ahead:
+        if self.where is None or self._in_the_way(self.where) or self._ahead():
             self.say("something is in front that folding would touch, so the arm stays aside")
             self.aside()
             return False

@@ -2,11 +2,13 @@
 
   check   draw the arm's coordinate grid and the area the resting arm hides on the picture, for a person to check
   arm     the arm touches the desk and places the cube by itself to calibrate its zeros (about 4 min; it moves)
+  far     only with workspace.far_mm set, after arm: the same all over the farther reach, the hand leaning out (about 9 min; it moves)
 """
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -15,10 +17,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cv2          # noqa: E402
 import numpy as np          # noqa: E402
 
-from gso101 import arm_cal          # noqa: E402
-from gso101.config import NOMINAL_CALIBRATION, ROOT, MissingSetting, joint_limits, load_calibration, load_rig, load_yaml, setting, table_path          # noqa: E402
+from gso101 import arm_cal, far_cal          # noqa: E402
+from gso101.config import LOCAL_RIG, NOMINAL_CALIBRATION, ROOT, MissingSetting, joint_limits, load_calibration, load_rig, load_yaml, setting, table_path          # noqa: E402
+from gso101.kinematics import Unreachable          # noqa: E402
 from gso101.real import HardwareProblem          # noqa: E402
+from gso101.safety import SafetyError          # noqa: E402
+from gso101.skills import SkillError          # noqa: E402
 from gso101.table import CalibrationError, Table          # noqa: E402
+
+GOOD_MM = 3.0           # far: a placement that was left out of the fit may be this far off on average
+
 
 class Frames:
     """Take pictures from the running arm service if there is one, otherwise open the camera directly."""
@@ -83,21 +91,34 @@ def check(rig):
     finally:
         frames.close()
     img = draw_hidden(draw_grid(img, table.camera), table.camera, rig["arm_shadow_mm"])
+    if rig["workspace"].get("far_mm"):
+        far_cal.draw_reach(img, table.camera, rig["workspace"]["far_mm"])
     out = ROOT / rig["files"]["runs"] / f"{datetime.now():%Y%m%d_%H%M%S}_grid.jpg"
     out.parent.mkdir(exist_ok=True)
     cv2.imwrite(str(out), img)
     print("grid picture:", out)
 
 
-def arm(rig, task_name):
+def moving_arm(rig):
+    """The arm service, if it may move; (arm, info, joint limits, where the calibration is kept)."""
     from gso101.service import RemoteArm
-    from gso101.skills import Robot
     remote = RemoteArm()
     info = remote.info()
     if not info["motion"]:
         raise SystemExit("the arm service is read-only, it cannot move")
     limits = joint_limits(load_calibration(setting(rig, "follower.calibration")) if info["real"] else NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"])
-    path = table_path(rig, info["real"])
+    return remote, info, limits, table_path(rig, info["real"])
+
+
+def raw_file(rig, what) -> Path:
+    raw = ROOT / rig["files"]["runs"] / f"{datetime.now():%Y%m%d_%H%M%S}_{what}.json"
+    raw.parent.mkdir(exist_ok=True)
+    return raw
+
+
+def arm(rig, task_name):
+    from gso101.skills import Robot
+    remote, info, limits, path = moving_arm(rig)
     table, task = Table.load(path), load_yaml(f"config/tasks/{task_name}.yaml")
     name = task["goal"]["move"]
     print("step 1: the fingers touch the desk lightly. Keep only the cube on the desk, front left of the arm.")
@@ -108,8 +129,7 @@ def arm(rig, task_name):
     robot = Robot(remote, rig, limits, table)
     robot.rest()
     print("step 2: put the cube down and look.")
-    places, raw = [], ROOT / rig["files"]["runs"] / f"{datetime.now():%Y%m%d_%H%M%S}_arm_cal.json"
-    raw.parent.mkdir(exist_ok=True)
+    places, raw = [], raw_file(rig, "arm_cal")
     try:
         arm_cal.collect_places(robot, name, task["objects"][name], out=places)
     finally:                                        # save what has been measured even if it fails half way
@@ -125,14 +145,68 @@ def arm(rig, task_name):
     print("passed, you can run the tasks" if c["after_mean_mm"] <= 3 and c["after_max_mm"] <= 6 else "error too large: check the raw data before running tasks", "| raw data", raw.name)
 
 
+def far(rig, task_name, anyway=False):
+    from gso101.skills import Robot
+    remote, info, limits, path = moving_arm(rig)
+    if not info["real"]:                            # the simulated bench is clamped down
+        rig["workspace"]["far_mm"] = rig["workspace"].get("far_mm") or 420.0
+        remote.scene((235, 70, 15), (560, -250))
+    if (rig["workspace"].get("far_mm") or 0) < max(p[0] for p in far_cal.PLACES):
+        raise SystemExit(f"this is for the farther reach: clamp the base down, then set workspace: far_mm: 420 in {LOCAL_RIG} (README, Reaching farther)")
+    table, task = Table.load(path), load_yaml(f"config/tasks/{task_name}.yaml")
+    if "correction" not in table.report:
+        raise SystemExit("calibrate near the arm first: python tools/calibrate.py arm")
+    table.camera.warp = table.far_surface = None                    # an earlier one is measured afresh, not added to
+    name = task["goal"]["move"]
+    spec, robot, raw = task["objects"][name], Robot(remote, rig, limits, table), raw_file(rig, "far_cal")
+    robot.start()
+    try:
+        scene, at, others = far_cal.in_the_way(robot, name, spec)
+        if others:
+            img = far_cal.draw_reach(scene.image.copy(), table.camera, rig["workspace"]["far_mm"], [])
+            for t in others:
+                cv2.polylines(img, [np.round(t.high_from[1]).astype(np.int32)], True, (0, 0, 255), 3, cv2.LINE_AA)
+            cv2.imwrite(str(raw.with_suffix(".jpg")), img)
+            what = "; ".join(f"one about {np.hypot(*(t.xy - [far_cal.PAN_AXIS_X, 0])) / 10:.0f} cm away, {abs(t.xy[1]) / 10:.0f} cm to the {'left' if t.xy[1] > 0 else 'right'}" for t in others)
+            print(f"besides the {name} there is something within reach: {what} (outlined in red in runs/{raw.with_suffix('.jpg').name})")
+            if not anyway:
+                raise SystemExit("the hand goes over the whole area inside the orange line: take these away and run this again. If they are only marks on the desk, add --anyway")
+        print("step 1: the leaning hand touches the desk lightly, first near the arm, then far out.")
+        touches, places = far_cal.collect_touches(robot, at), []
+        try:
+            far_cal.fit_height(touches)             # enough of them?
+            print("step 2: put the cube down all over the reach and look.")
+            far_cal.collect_places(robot, name, spec, out=places)
+        finally:
+            raw.write_text(json.dumps({"touches": touches, "places": places}, indent=1))
+        result = far_cal.apply(table, limits, touches, places)
+    except (SkillError, SafetyError, Unreachable) as exc:
+        far_cal.put_away(robot)
+        raise SystemExit(f"stopped: {exc}. The calibration is unchanged") from exc
+    print(json.dumps(result, ensure_ascii=False))
+    before, after = result["before_mm"][0], result["after_mm"][0]
+    if (after if result["corrected"] else before) > GOOD_MM:
+        raise SystemExit(f"error too large, the calibration is unchanged. Look at the raw data: {raw.name}")
+    old = path.with_suffix(f".{datetime.now():%Y%m%d_%H%M%S}_before_far.json")
+    shutil.copy2(path, old)
+    if result["corrected"]:
+        table.report.get("wrist", {}).pop("offset_mm", None)          # measured against the old photo conversion
+    table.save(path)
+    if not info["real"]:
+        remote.scene((250, 80, 20), (235, -100))
+    print(f"passed: photo and arm {'differed by' if result['corrected'] else 'differ by only'} {before} mm on average"
+          + (f", now {after} mm" if result["corrected"] else ", nothing to correct") + f" | the old calibration is kept as {old.name}, raw data {raw.name}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["check", "arm"])
+    p.add_argument("what", choices=["check", "arm", "far"])
     p.add_argument("--task", default="cube_plate")
+    p.add_argument("--anyway", action="store_true", help="far: go on although the picture shows something besides the cube (marks on the desk)")
     a = p.parse_args()
     rig = load_rig()
     try:
-        {"check": lambda: check(rig), "arm": lambda: arm(rig, a.task)}[a.what]()
+        {"check": lambda: check(rig), "arm": lambda: arm(rig, a.task), "far": lambda: far(rig, a.task, a.anyway)}[a.what]()
     except CalibrationError as exc:
         raise SystemExit(f"calibration failed: {exc}")
     except (HardwareProblem, MissingSetting) as exc:

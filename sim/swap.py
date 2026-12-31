@@ -56,9 +56,10 @@ def turned(x, y, yaw) -> float:
     return float((yaw - np.degrees(np.arctan2(y, x - PAN_AXIS_X)) + 90) % 180 - 90)
 
 
-def bench(task, geo=None, box=(225.0, 0.0, 0.0), bar="left", **kw):
-    """Returns (world, robot). The arm has zero errors and uses a calibration result computed beforehand."""
+def bench(task, geo=None, box=(225.0, 0.0, 0.0), bar="left", far_mm=0.0, **kw):
+    """Returns (world, robot). The arm has zero errors and uses a calibration result computed beforehand. far_mm: how far out the hand may lean, see workspace.far_mm."""
     rig = sim_rig()
+    rig["workspace"]["far_mm"] = far_mm
     world = SlotWorld(task, geo, box, bar, offset_deg=ZERO_ERROR, **kw)
     arm = Executor(world, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["drive_margin_deg"]))
     return world, Robot(arm, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"]), Table.load(ROOT / "tests" / "data" / "sim_table.json"))

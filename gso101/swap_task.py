@@ -4,6 +4,8 @@ The model only answers which slot the bar is in and what to do next. When what i
 locally, nothing moves and it stops to ask the person.
 Which slot to move to is fixed by the first photo and does not change. Whether the bar is fully in is decided by what the
 hand feels; looking inserted in a photo does not count.
+Where the box stands and how it is turned does not matter as long as the arm gets there and the camera sees it whole: if
+it cannot be swapped where it is, it is first dragged to where it can.
 """
 from __future__ import annotations
 
@@ -19,9 +21,12 @@ from .kinematics import Unreachable
 from .motion import MotionFault
 from .safety import SafetyError
 from .skills import SkillError
-from .slots import SIDE_NAMES, SIDES, BoxView, annotate, close_up, other
-from .swap import Swapper
+from .slots import CROSSWISE, SIDE_NAMES, SIDES, BoxView, annotate, close_up, other, turned
+from .swap_keep import Keeper
 from .task import Runner
+
+
+DRAGS, GRIPS = 5, 6     # in one run, drag (or turn) the box at most this many times, and miss the bar at most this many times on the way
 
 
 class SwapDecision(BaseModel):
@@ -104,8 +109,10 @@ class SwapRunner(Runner):
 
     def __init__(self, robot, brain, task, folder=None, confirm=None, say=print):
         super().__init__(robot, brain, task, folder, confirm, say)
-        self.hand = Swapper(robot, task, say=lambda text: self.say("  " + text))
+        self.hand = Keeper(robot, task, say=lambda text: self.say("  " + text))
         self.goal: str | None = None        # which slot to move to this time
+        self.stood: str | None = None       # which slot the bar was in before the box was dragged: dragging cannot change that
+        self.drags = self.missed = 0
 
     def _picture(self, scene, view: BoxView | None):
         """Picture saved in the record: the recognition result on the left, the close-up shown to the model on the right."""
@@ -136,8 +143,19 @@ class SwapRunner(Runner):
             self.say("the slot box is not seen clearly: " + "; ".join(scene.notes))
             return "stopped"
         picture = self._picture(scene, view)
-        if self.goal is None and view.bar:          # without a given target, move to the other slot. Decide only once at the start, or a failed insertion would move it back
-            self.goal = self.task["to"] if self.task.get("to") in SIDES else other(view.bar)
+        if self.stood and view.bar and view.bar != self.stood and not self._really_there(view, picture):
+            return "stopped"
+        if self.goal is None and self.task.get("to") in SIDES:
+            if abs(turned(view.xy_mm, view.yaw_deg)) > CROSSWISE:
+                self._record("crosswise", picture, {"turn_deg": round(turned(view.xy_mm, view.yaw_deg), 1)})
+                self.say("the slots lie crosswise in front of the arm: neither is the left one or the right one. Turn the box, or ask for the other slot (--to other)")
+                return "stopped"
+            self.goal = self.task["to"]
+        elif self.goal is None and view.bar:        # without a given target, move to the other slot. Decide only once at the start, or a failed insertion would move it back
+            self.goal = other(view.bar)
+        bad = self.hand.misplaced(view) if view.bar != self.goal or view.bar is None and self.hand.far_out(view) else ""
+        if bad:
+            return self._drag(view, bad, picture)
         try:
             d = self.brain.decide(close_up(scene, view, strong=True), view, {**self.task, "to": self.goal}, self.history)
         except BrainError as exc:
@@ -166,7 +184,7 @@ class SwapRunner(Runner):
         if self.confirm and not self.confirm(text):
             self._record("declined", picture, {**data, "plan": text})
             return "stopped"
-        entry, status = {"action": "move", "from": view.bar, "to": d.to_slot, "ok": False, "result": ""}, "continue"
+        entry, status, self.stood = {"action": "move", "from": view.bar, "to": d.to_slot, "ok": False, "result": ""}, "continue", None
         try:
             done = self.hand.move(view, d.to_slot)
             entry.update(ok=True, result="the controller measured it is fully seated there", box_mm=view.xy_mm, detail=done)
@@ -182,6 +200,51 @@ class SwapRunner(Runner):
         if self.robot.holding or sum(not h["ok"] for h in self.history) >= 2:
             return "stopped"
         return status
+
+    def _really_there(self, view: BoxView, picture) -> bool:
+        """Before the box was dragged the bar was in the other slot. Either that was misread from afar, and the hand finds it firmly in this one; or it came out on the way and only looks
+        as if it were in: nothing may count as done then (2026-12-31, simulation: the box had fallen on its side)."""
+        if self.hand.far_out(view):                     # out of the upright hand's reach still: feel later
+            return True
+        seated = False
+        try:
+            seated = self.hand.touch(view)
+        except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
+            self.say(f"  {exc}")
+        self._record("feel", picture, {"was": self.stood, "now": view.bar, "seated": seated})
+        if not seated:
+            self.say(f"the bar was in the {SIDE_NAMES[self.stood]} and now appears to be in the {SIDE_NAMES[view.bar]}, but the hand does not find it firmly in there: it came out while the box was dragged. "
+                     f"Please put it back in and start again")
+            return False
+        self.say(f"  the bar is in the {SIDE_NAMES[view.bar]}; from farther away it was misread")
+        self.goal, self.stood = None, view.bar
+        return True
+
+    def _drag(self, view: BoxView, bad: str, picture) -> str:
+        """The bar cannot be swapped where the box stands: drag the box to where it can. The bar stays in its slot. Returns continue, or stopped if that is not possible."""
+        x, y = view.xy_mm
+        self.say(f"the slot box at ({x:.0f}, {y:.0f}) mm {bad}; dragging it to a better place first")
+        if self.drags >= DRAGS or self.missed >= GRIPS or self.confirm and not self.confirm(f"drag the slot box from ({x:.0f}, {y:.0f}) mm to where the bar can be swapped, holding it by the bar (if it lies crosswise, turn it first)"):
+            tired = self.drags >= DRAGS or self.missed >= GRIPS
+            self._record("not_dragged" if tired else "declined", picture, {"why": bad})
+            if tired:
+                self.say(("  dragged it several times without getting it there" if self.drags >= DRAGS else "  did not get hold of the bar") + "; please put the box about 20 cm in front of the arm, to the left or to the right")
+            return "stopped"
+        self.stood = view.bar or self.stood
+        try:
+            done = self.hand.drag(view)
+        except (SkillError, SafetyError, Unreachable) as exc:
+            self.missed += 1
+            self._record("drag", picture, {"why": bad, "ok": False, "result": str(exc)})
+            self.say(f"  {exc}")
+            return "continue" if getattr(exc, "code", "") in ("blocked", "missed", "dropped") and not self.robot.holding else "stopped"         # look again and try once more
+        except MotionFault as exc:
+            self._record("drag", picture, {"why": bad, "ok": False, "result": f"stopped on a fault: {exc}"})
+            self.say(f"  stopped on a fault: {exc}")
+            return "stopped"
+        self.drags += 1
+        self._record("drag", picture, {"why": bad, "ok": True, **done})
+        return "continue"
 
     def practice(self, until: str) -> bool:
         """Practise in stages on the real arm: pull it out (or also move above the other slot), then put it back into the original slot. True on success."""
@@ -206,4 +269,5 @@ class SwapRunner(Runner):
 
     def again(self):
         """Start a new run, forgetting the previous one."""
-        self.history, self.goal = [], None
+        self.history, self.goal, self.stood, self.drags, self.missed = [], None, None, 0, 0
+        self.hand.forget()

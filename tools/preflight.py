@@ -54,7 +54,8 @@ def next_step(task: str, have: dict) -> str:
              (have["overhead"], "README step 5: calibrate the overhead camera (tools/guide.py, then tools/find_base.py)"),
              (have["arm"], "README step 6: calibrate the arm (it moves)"),
              (task not in WRIST or have["eye"], "README step 7: calibrate the wrist camera (it moves)"),
-             (task != "ring_stack" or have["desk"], "README step 8, task 3: tools/check_wrist.py --save with the post and rings on the desk (it moves)")]
+             (task != "ring_stack" or have["desk"], "README step 8, task 3: tools/check_wrist.py --save with the post and rings on the desk (it moves)"),
+             (have.get("far", True), "README, Reaching farther: tools/calibrate.py far (it moves), because workspace.far_mm is set")]
     return next((what for ok, what in steps if not ok), "README step 8: run it, starting with --brain local")
 
 
@@ -65,7 +66,7 @@ def gather(rig) -> dict:
     r = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     return {"linux": sys.platform.startswith("linux"), "settings": (ROOT / LOCAL_RIG).exists(), "measured": measured, "table": r,
             "overhead": r is not None, "arm": bool(r and r["report"].get("correction")), "desk": bool(r and r.get("wrist")),
-            "eye": bool(rig["cameras"]["wrist"].get("hand_eye"))}
+            "eye": bool(rig["cameras"]["wrist"].get("hand_eye")), "far": not rig["workspace"].get("far_mm") or bool(r and r["report"].get("far"))}
 
 
 def check_arm(rig):
@@ -142,6 +143,10 @@ def main():
                f"{r['camera']['meta'].get('time', '?')}, {r['report'].get('correction', 'arm not calibrated yet (tools/calibrate.py arm)')}")
     else:
         report(None, "overhead camera and arm calibration", "not done yet (tools/guide.py)")
+    if rig["workspace"].get("far_mm"):
+        far = r and r["report"].get("far")
+        report(True if far else None, f"reach out to {rig['workspace']['far_mm']:.0f} mm", f"calibrated, {(far['after_mm'] if far['corrected'] else far['before_mm'])[0]} mm off on average" if far
+               else "set, but not calibrated that far (tools/calibrate.py far)")
     eye = have["eye"]
     report(True if eye else None, "wrist camera calibration", "found" if eye else "none: the tasks run without wrist checks (tools/calibrate_wrist.py)")
     report(have["desk"] or None, "wrist camera's view of the desk", "calibrated" if have["desk"] else "not calibrated (tools/check_wrist.py --save): needed for task 3")

@@ -16,6 +16,8 @@ MODEL = ROOT / "sim" / "assets" / "so101.xml"
 PAN_AXIS_X = 38.8353        # x of the shoulder pan axis in the base frame
 FIXED_FACE_X = -7.9         # x of the inner face of the fixed finger in the gripper frame
 TIP_Z = -104.4              # z of the lowest point of the fingertip in the gripper frame
+STRAIGHT = -74.0            # true elbow angle with upper arm and forearm in one line
+UPPER, FORE = 116.0, 135.0  # length of the upper arm and of the forearm
 
 
 class Unreachable(ValueError):
@@ -70,6 +72,12 @@ class Kinematics:
         mujoco.mj_kinematics(self.model, self.data)
         return self.data.xpos[self._body] * 1000.0, self.data.xmat[self._body].reshape(3, 3).copy()
 
+    def _other_elbow(self, q) -> np.ndarray:
+        """The other posture that puts the hand in the same place the same way: elbow bent to the other side of the straight arm."""
+        bend = STRAIGHT - (q[2] + self.zero[2])
+        turn = 2 * np.degrees(np.arctan2(FORE * np.sin(np.radians(bend)), UPPER + FORE * np.cos(np.radians(bend))))
+        return np.array([q[0], q[1] - turn, q[2] + 2 * bend, q[3] + turn - 2 * bend, q[4]])
+
     def point(self, q_deg, local_mm) -> np.ndarray:
         p, r = self.pose(q_deg)
         return p + r @ np.asarray(local_mm, float)
@@ -123,6 +131,10 @@ class Kinematics:
                 break
             for s in seeds:
                 q = self._descend(np.clip(s, lo + 1e-3, hi - 1e-3), lo, hi, xyz, local, axis, want, tilt_weight)
+                if lean_deg and q[2] + self.zero[2] < STRAIGHT:                 # the elbow bent the wrong way: from there the way back in ends at the elbow's limit. Bend it the other way if that also gets there
+                    other = self._descend(np.clip(self._other_elbow(q), lo + 1e-3, hi - 1e-3), lo, hi, xyz, local, axis, want, tilt_weight)
+                    if np.linalg.norm(self._measure(other, xyz, local, want)[0]) < 0.5:
+                        q = other
                 off, up, cross = self._measure(q, xyz, local, want)
                 tilt = np.degrees(np.arccos(np.clip(up @ axis, -1, 1)))
                 if np.linalg.norm(off) < 0.5 and tilt <= tilt_ok + 0.05 and abs(np.degrees(cross)) < 2.0:

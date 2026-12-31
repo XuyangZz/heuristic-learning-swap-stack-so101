@@ -93,16 +93,34 @@ def _base(hand, view: PartsView) -> float:
     return hand.parts.base_height + sum(hand.parts.rings[n].height for n in view.on[:-1])
 
 
+def in_reach(hand, view: PartsView) -> bool:
+    """Whether the upright hand can take the topmost ring off the post where it stands."""
+    try:
+        _to_top_ring(hand, view)
+        return True
+    except (Unreachable, SafetyError):
+        return False
+
+
+def _to_top_ring(hand, view: PartsView) -> tuple:
+    """Postures for gripping the topmost ring on the post: (above, the way down, after the fixed finger has moved in). Raises if unreachable."""
+    robot, name = hand.robot, view.on[-1]
+    ring, side, xy = hand.parts.rings[name], hand.feel["reach_mm"], np.asarray(view.peg, float)
+    low, wide = _base(hand, view) + hand.feel["tip_mm"][name], grasp_point(ring.outer, side)
+    hover = hand._reach(xy, robot.travel, wide, turn=0.0)
+    down = hand._line(hover, xy, robot.travel, low, wide, 0.0)
+    near = hand._reach(xy, low, grasp_point(ring.outer, NEAR), seed=down[-1], turn=0.0)
+    robot.env.check(densify(np.vstack([hover, *down, near])), ring.outer + 2 * side)
+    return hover, down, near
+
+
 def grab(hand, view: PartsView) -> str:
     """Grab the topmost ring on the post and return its name. The fingers come straight down on both sides, the fixed finger moves in first, then the gripper closes."""
     robot, name = hand.robot, view.on[-1]
     ring, side, base, xy = hand.parts.rings[name], hand.feel["reach_mm"], _base(hand, view), np.asarray(view.peg, float)
     label, low, wide = hand.parts.names[name], base + hand.feel["tip_mm"][name], grasp_point(ring.outer, side)
     try:
-        hover = hand._reach(xy, robot.travel, wide, turn=0.0)
-        down = hand._line(hover, xy, robot.travel, low, wide, 0.0)
-        near = hand._reach(xy, low, grasp_point(ring.outer, NEAR), seed=down[-1], turn=0.0)
-        robot.env.check(densify(np.vstack([hover, *down, near])), ring.outer + 2 * side)
+        hover, down, near = _to_top_ring(hand, view)
     except (Unreachable, SafetyError) as exc:
         raise SkillError("out_of_reach", f"the post is at ({xy[0]:.0f}, {xy[1]:.0f}) mm, the fingers cannot reach both sides of the {label}") from exc
     way = robot._hover_path(hover, wide)

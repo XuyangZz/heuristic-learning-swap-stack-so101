@@ -58,8 +58,8 @@ Known gaps:
 - Gemini can misread a photo (once it took the post with the flat ring for empty); the program then asks for a person.
 - The servo and camera drivers were rewritten for this release and have run on the authors' arm only.
 - **Reaching past about 28 cm** (the hand leaning, [below](#reaching-farther-optional)) is off by default. The arm
-  itself was stretched to 43 cm on the authors' desk, but picking and putting down that far has only been done in
-  simulation.
+  itself was stretched to 43 cm on the authors' desk, but everything done out there (calibrating, picking, fetching the
+  slot box, the post and the rings) has only run in simulation. The same goes for the slot box turned by any angle.
 
 ## Let your coding agent guide you
 
@@ -109,6 +109,17 @@ uv run python -m sim.stack --runs 8 --workers 4
 uv run python -m sim.things 24 --jobs 4
 ```
 
+Things put anywhere the arm reaches, the slot box turned by any angle, with the hand leaning out to fetch them
+([Reaching farther](#reaching-farther-optional)); the same to watch: `sim.watch --task slot_swap --far`:
+
+```bash
+uv run python -m sim.anywhere slot_swap --runs 8 --workers 4
+```
+
+```bash
+uv run python -m sim.anywhere ring_stack --runs 8 --workers 4
+```
+
 **Dry run of the real-arm procedure**, against a simulated arm behind the same background service. Worth doing once
 before you power your own arm:
 
@@ -148,8 +159,8 @@ The default model is `gemini-robotics-er-2-preview`; set `GEMINI_MODEL` in `.env
 
 | | |
 |---|---|
-| **Arm** | An SO-101 follower (six STS3215 servos), assembled, motor ids set and calibrated with LeRobot. No leader arm needed. The base does not have to be clamped. |
-| **Overhead camera** | A USB webcam giving 1280×720 MJPG at 30 fps, about 55 cm above the desk and 30 cm in front of the base, looking straight down (tilted less than 15°). It should see at least 70 cm from left to right. |
+| **Arm** | An SO-101 follower (six STS3215 servos), assembled, motor ids set and calibrated with LeRobot. No leader arm needed. The base has to be clamped only for [reaching farther](#reaching-farther-optional). |
+| **Overhead camera** | A USB webcam giving 1280×720 MJPG at 30 fps, about 55 cm above the desk and 30 cm in front of the base, looking straight down (tilted less than 15°). Height and place decide where things may stand, [see below](#what-decides-where-things-may-stand). |
 | **Wrist camera** | The same kind of webcam fixed to the gripper, looking towards the fingertips (the SO-ARM100 project has printable mounts). Needed for tasks 2, 3 and `anything`. |
 | **Green mat** | A plain, matte **green** mat under the whole work area. Finding the objects relies on it. |
 | **Calibration sheet** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf), printed on A4, landscape, at 100 % scale. Check its 100 mm line with a ruler. |
@@ -169,6 +180,53 @@ The parts of tasks 2 and 3, sizes in mm. [docs/parts](docs/parts) has STL files 
 | tall ring | 27 across, 10 hole, 37 high |
 
 Print them at 100 %. Each ring must slide freely over the post: many printers make holes a little small.
+
+### What decides where things may stand
+
+Things may stand where three areas overlap: where the arm gets to, where the overhead camera sees them **whole**, and
+where the desk is free. All three depend on how a rig is built, so yours will differ from the authors'. Once your camera is
+calibrated (step 5), this draws the area on a picture of your own desk and says what limits it (nothing moves):
+
+```bash
+uv run python tools/range.py
+```
+
+![Where things may stand on the authors' desk](docs/range.jpg)
+
+The authors' desk, distances from the turning axis of the base: green, the upright hand gets at things (25 cm); orange, only
+with the hand leaning out (41 cm, [Reaching farther](#reaching-farther-optional)); red, the arm would get there but nothing
+may stand there. The red strip at the bottom is the camera's doing: the picture ends right at the turning axis, so a box at
+90° would be cut in half. That leaves 78 % of what the arm reaches.
+
+| | On the authors' desk | What it decides | If yours differs |
+|---|---|---|---|
+| **Camera height** above the desk | 56 cm | how much desk is in the picture | see the table below |
+| **Camera place** | 30 cm in front of the turning axis, centred on the arm | which part of the desk that is | nearer to the arm shows more of the sides, farther away more of what is ahead |
+| **Camera direction** | straight down, the arm at the bottom of the picture | how true sizes and places are near the edge of the picture | keep the tilt under 15°; another side at the bottom: `turn_deg` |
+| **Lens and picture size** | 84° × 54°, 1280 × 720 | with the height, how much desk | a narrower lens has to hang higher |
+| **Base clamped to the desk** | only for reaching far | whether the hand may lean out: 25 cm without, 41 cm with | not clamped: leave `workspace.far_mm` out |
+| **How far the base joint turns** | 109° to each side | how far to the sides the arm gets | read from your LeRobot calibration |
+| **Wrist camera's cable** | long enough for ±90° | whether the wrist may turn both ways, and the hand lean | `wrist_checked` in `slot_swap.yaml`; [Reaching farther](#reaching-farther-optional) |
+| **Folded rest pose** | hand straight ahead | nothing may stand right in front of the folded hand (10 cm wide, to 21 cm out): it would be hit when the arm rises | `arm.rest_deg`, `arm_shadow_mm` in `rig.local.yaml` |
+| **Green mat** | fills the picture | things are found because they are not green | it has to cover the whole area you want to use |
+| **Free desk around the arm** | everything in the picture above | where the hand can swing; it passes 5 to 8 cm above the desk | the arm knows nothing of walls, posts or a second arm: keep the parts so that it need not go there |
+| **Light** | indoor lamps, darker in places | whether white parts look white: in dim light the box looked pink and was missed at first | light the whole area evenly |
+| **Object sizes** | [What you need](#what-you-need) | how low the fingers go; larger things are cut off by the edge of the picture earlier | measure yours (step 4) |
+| **Calibration** | within 27 cm; farther out by `calibrate.py far` | whether the hand arrives where the picture says | needed before anything beyond 28 cm |
+
+**How high to hang the camera.** For the authors' lens, looking straight down, centred on the arm:
+
+| Height | Best place in front of the turning axis | Desk in the picture | Pixel | Of what the arm reaches it sees: upright / leaning |
+|---|---|---|---|---|
+| 45 cm | 20 cm | 79 × 45 cm | 0.64 mm | 88 % / 77 % |
+| 50 cm | 20 cm | 88 × 49 cm | 0.71 mm | 94 % / 93 % |
+| 56 cm | 22 cm | 98 × 55 cm | 0.79 mm | 100 % / 100 % |
+| 65 cm | 26 cm | 114 × 64 cm | 0.92 mm | 100 % / 100 % |
+| 80 cm | 26 cm | 140 × 79 cm | 1.13 mm | 100 % / 100 % |
+
+The authors' camera hangs 8 cm too far out for the whole half circle and stays there; the programs work with what they see.
+A part cut off by the edge of the picture is left alone, and the program says so. Only 0.8 mm per pixel has been tried:
+expect less precision much higher up. After moving the camera calibrate again from step 5.
 
 ### 1. Install
 
@@ -374,10 +432,12 @@ Then let Gemini decide:
 uv run python run.py --brain gemini
 ```
 
-**Task 2, swapping slots.** Put the box in the green area of [docs/slot_box_area.jpg](docs/slot_box_area.jpg), with the
-long side of the slots towards the base, or turned clockwise (seen from above) by at most 50°, and not straight ahead of
-the folded gripper. If it is too close to the base for the wrist camera, the program says by how much to move it.
-Practise the first half until it works three times in a row, then the whole swap:
+**Task 2, swapping slots.** Put the box anywhere in the green area that `tools/range.py` draws
+([above](#what-decides-where-things-may-stand)), turned by any angle, but not straight ahead of the folded gripper. If the bar
+cannot be swapped where the box stands, the arm first drags the box to where it can, by the bar; afterwards the box stays
+there. For the first runs put it where no dragging is needed, in the green area of
+[docs/slot_box_area.jpg](docs/slot_box_area.jpg), the long side of the slots towards the base. Practise the first half until it
+works three times in a row, then the whole swap:
 
 ```bash
 uv run python run.py --task slot_swap --practice pull --times 3
@@ -396,10 +456,14 @@ uv run python run.py --task slot_swap --brain gemini --times 10
 ```
 
 `config/tasks/slot_swap.yaml` has `wrist_checked: false`: until you have checked by hand that the wrist camera cable is
-long enough with the wrist turned to -90°, the real arm only turns one way.
+long enough with the wrist turned to -90°, the real arm only turns one way, and cannot take the box at every angle. Then set
+`wrist_checked: true` there, or in `config/rig.local.yaml`: that leaves the code as it is, which scored trials need.
+`--to left` and `--to right` mean left and right as seen along the slots from the arm; with the box lying crosswise that is
+unclear, so the program then asks for `--to other` (the default).
 
-**Task 3, Tower of Hanoi.** Put the post and both rings in the green area of [docs/ring_area.jpg](docs/ring_area.jpg),
-at least 5 cm apart, the rings flat or upright, not on their side. First only look, with the service read-only (restart it without `--motion`):
+**Task 3, Tower of Hanoi.** Put the post and both rings in the green area of [docs/ring_area.jpg](docs/ring_area.jpg)
+(farther out only with [the hand leaning](#reaching-farther-optional)), at least 5 cm apart, the rings flat or upright, not on
+their side. First only look, with the service read-only (restart it without `--motion`):
 
 ```bash
 uv run python run.py --task ring_stack --look
@@ -466,24 +530,61 @@ as seen from the arm, which is how the photo shows them.
 ### Reaching farther (optional)
 
 With the hand pointing straight down the programs stop about 28 cm from the arm. The arm itself reaches farther: on
-the authors' desk the fingertips got to 43 cm with the hand leaning outwards. To let the tasks use that, add to
-`config/rig.local.yaml`:
+the authors' desk the fingertips got to 43 cm with the hand leaning outwards. To let the tasks use that:
 
-```yaml
-workspace:
-  far_mm: 420
-```
+1. **Clamp the base to the desk.** Stretched out, the arm's own weight tips a base that merely stands there. The hand now
+   also works beside the base: clamp and cables must stay within 9 cm to either side of its middle, and below 5 cm where they
+   stick out.
+2. **Look at the wrist camera's cable.** Leaning, the hand turns the wrist to about -90°. With the power off, turn it
+   there by hand: the cable must not be taut.
+3. **Set the reach** in `config/rig.local.yaml`:
 
-- **Only with the base clamped down.** Stretched out, the arm's own weight tips a base that merely stands on the table.
+   ```yaml
+   workspace:
+     far_mm: 420
+   wrist_checked: true
+   ```
+4. **Calibrate out there.** Everything measured so far is within 27 cm of the arm, and a small error in scale there is a
+   centimetre at 40 cm. Do this last: after steps 5 to 7, and after `--practice aim` if you use it. A new
+   `calibrate.py arm` wipes it out.
+
+   Leave only the cube on the desk, front left as in step 6. The hand goes over the whole area inside the red line
+   (`calibrate.py check` draws that line in orange on your own picture; nothing moves):
+
+   ![What to clear for the calibration farther out](docs/far_cal_layout.jpg)
+
+   Stand by the power switch, then, with the service from step 6 running:
+
+   ```bash
+   uv run python tools/calibrate.py far                 # about 9 minutes
+   ```
+
+   The leaning hand touches the desk at 8 places, then carries the cube to 21 places and looks at it after each. If a
+   servo gets warm (stretching out is hard work for the shoulder), it folds up and waits a few minutes.
+
+   **It worked if** the last line begins with `passed`: photo and arm now agree within 3 mm on average, or they already
+   did (`nothing to correct`). Otherwise the calibration stays as it was, and the last line says why.
+
+What to know:
+
 - Past about 28 cm the hand leans, and keeps a similar lean while carrying, so that things are put down level. The
   fingers close straight across the arm; a cube must have a face roughly towards the arm (within 20° always works,
   within 45° mostly).
-- Task 1 uses it directly. Task 3 first brings a far ring nearer, then stacks as usual; the post itself must be within
-  the upright range. Task 2 and `anything` keep to the upright range.
-- In simulation, 100 random layouts of task 1 (not counting 4 where the cube was hidden from the camera): 15 of 15 up
-  to 30 cm, 47 of 49 from 30 to 37 cm, 21 of 32 from 37 to 42 cm; task 3 with rings up to 39 cm: 23 of 24.
-- **Not yet run on a real arm.** The calibration points are all near: stretched to 43 cm the authors' hand was about
-  1 cm off. Expect to need calibration points farther out before this grips reliably.
+- Task 1 picks up and puts down out there. Tasks 2 and 3 first bring nearer what stands too far, then work as usual: the
+  slot box is towed by the bar standing in it, the post by its rod, the rings are picked up and set down. They stay near
+  afterwards. `anything` keeps to the upright range.
+- The slot box may be turned by any angle. If it lies crosswise far out, the fingertips first push one end of it to turn it.
+  Towing slides the box, the bar and the post along the desk at 3 to 4 cm/s: the way in must be free, and the mat flat.
+- In simulation, 120 random layouts of task 1 (not counting 4 where the cube was hidden from the camera): 30 of 33 up to
+  30 cm, 37 of 38 from 30 to 37 cm, 23 of 33 from 37 to 42 cm, where the hand often finds no suitable pose. Tasks 2 and 3
+  with layouts spread evenly over all the arm reaches and the authors' camera shows, weights and friction at random, the photo
+  2.5 mm off: 80 of 80 with the slot box (24 of them crosswise) and 40 of 40 with the post and both rings. None was called done
+  that was not. Before the last fixes 1 box of 96 and 1 post of 40 failed, both far out. Bringing one thing nearer takes about 25 s.
+- What the calibration brings, in 9 simulated rigs with the photo stretched by 3 to 4 % as on the authors' desk: photo
+  and arm 5 to 8 mm apart beyond 33 cm before, 1 to 3 mm after. In 45 layouts of task 1 the cube landed 4.5 mm from the
+  middle of the plate instead of 8.5, and no grip missed (8 did before). The 4 rigs without that error were left as they
+  were.
+- **Neither the calibration nor the tasks have run that far out on a real arm yet.**
 
 ### 9. Shut down
 
@@ -501,8 +602,17 @@ uv run python -m gso101.service stop
 
 ## Scored trials
 
-For numbers you publish, do not count runs by hand. `tools/trials.py` draws random starting layouts from a recorded seed, half of them on each side of the arm,
+For numbers you publish, do not count runs by hand. `tools/trials.py` draws random starting layouts from a recorded seed,
 names the exact commit, and writes down every trial, failures included.
+
+<img src="docs/trial_layouts.jpg" width="520" alt="Ten numbered outlines of the slot box, spread over a coloured half ring around the arm">
+
+The layouts cover what the arm can do, not only where it is easy. With the farther reach switched on
+([Reaching farther](#reaching-farther-optional)), the whole area where the arm gets to and the overhead camera sees the thing
+is cut into as many pieces of the same size as there are trials (the colours above), near and far, from left to right. Each
+piece gets one random spot, whether or not the program manages it there. In task 2 the box is also turned by anything from
+-90° to 90°, a large and a small angle by turns; in task 3 each ring is spread like the post. Task 1, and every task without
+the farther reach, keeps within 25 cm, half of the layouts on each side of the arm.
 
 ```bash
 uv run python tools/trials.py plan --task cube_plate --n 10    # also slot_swap, ring_stack
@@ -513,7 +623,7 @@ git add results && git commit -m "trial plan: cube_plate"
 ```
 
 ```bash
-uv run python tools/trials.py sim results/<folder>             # the same layouts in simulation
+uv run python tools/trials.py sim results/<folder> --jobs 4    # the same layouts in simulation, under a camera hung like yours
 ```
 
 Then, with the arm service running with `--motion`, repeat for each trial:
@@ -602,8 +712,9 @@ How the code got here: [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 | `config/` | shared settings (`rig.yaml`), your rig (`rig.local.yaml`), tasks |
 | `gso101/brain.py` | Gemini and the rule-based decider |
 | `gso101/skills.py`, `motion.py`, `kinematics.py`, `safety.py` | pick and place, the executor, path checks |
-| `gso101/camera_cal.py`, `table.py`, `vision.py`, `arm_cal.py`, `hand_eye.py`, `wrist*.py` | calibration and finding things |
+| `gso101/camera_cal.py`, `table.py`, `vision.py`, `arm_cal.py`, `far_cal.py`, `hand_eye.py`, `wrist*.py` | calibration and finding things |
 | `gso101/swap*.py`, `slot*.py`, `drag.py` | task 2 |
+| `gso101/fetch.py`, `reach.py` | bringing far things nearer; where things may stand |
 | `gso101/rings.py`, `stack*.py`, `unstack.py`, `upright.py`, `cycles.py`, `seek.py`, `aim.py`, `checks.py` | task 3 |
 | `gso101/things.py`, `anything*.py` | any sentence |
 | `gso101/record.py` | what every run was made with: commit, settings, calibration |

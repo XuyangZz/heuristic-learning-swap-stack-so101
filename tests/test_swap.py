@@ -179,8 +179,8 @@ def test_turns_aside_only_when_the_photo_from_rest_is_not_enough(slots_task, mon
     robot.start()
     hand, seen = Swapper(robot, slots_task), []
 
-    def unclear_at_first(scene, task):
-        view = look_at_box(scene, task)
+    def unclear_at_first(scene, task, facing=None):
+        view = look_at_box(scene, task, facing)
         seen.append(1)
         return dataclasses.replace(view, bar=None, note="both slots look alike") if len(seen) == 1 else view
 
@@ -517,7 +517,7 @@ def test_stops_at_once_when_a_finger_lands_on_the_bar(swap_bench, slots_task, mo
 
 @pytest.mark.parametrize("across", [7.0, -7.0])
 def test_steps_aside_when_a_finger_lands_on_the_bar(swap_bench, slots_task, monkeypatch, across):
-    """No help from the wrist camera and the photo 7 mm off: going down in the same place again would end the same way, so it tries a little to one side, then to the other."""
+    """No help from the wrist camera and the photo 7 mm off: going down in the same way again would end the same way. First it opens the fingers wider, which is enough here; if not even that, it tries a little to one side, then to the other."""
     world, robot = swap_bench(loose_base=2.7)
     said = []
     hand, rocked = Swapper(robot, slots_task, said.append), tilts(monkeypatch, world)
@@ -525,7 +525,21 @@ def test_steps_aside_when_a_finger_lands_on_the_bar(swap_bench, slots_task, monk
     view = hand.look()[1]
     a = np.radians(view.yaw_deg)
     hand.move(dataclasses.replace(view, xy_mm=np.asarray(view.xy_mm, float) + across * np.array([-np.sin(a), np.cos(a)])), "right")
-    assert world.seated_in() == "right" and sum("of there" in text for text in said) == (2 if across > 0 else 1) and max(rocked) < 0.4, said
+    assert world.seated_in() == "right" and any("open wider" in text for text in said) and max(rocked) < 0.4, said
+
+
+@pytest.mark.parametrize("across", [7.0, -7.0])
+def test_steps_aside_when_wider_fingers_do_not_help(swap_bench, slots_task, monkeypatch, across):
+    world, robot = swap_bench(loose_base=2.7)
+    said = []
+    hand = Swapper(robot, slots_task, said.append)
+    monkeypatch.setattr(Swapper, "_sight", lambda self, view: None)
+    monkeypatch.setattr(Swapper, "open_to", lambda self, side_mm: None)
+    view = hand.look()[1]
+    a = np.radians(view.yaw_deg)
+    hand.move(dataclasses.replace(view, xy_mm=np.asarray(view.xy_mm, float) + across * np.array([-np.sin(a), np.cos(a)])), "right")
+    assert world.seated_in() == "right" and sum("of there" in text for text in said) == (2 if across > 0 else 1), said
+
 
 
 def beside_the_bar(world) -> float:

@@ -36,7 +36,7 @@ from .kinematics import PAN_AXIS_X, Unreachable, grasp_point
 from .safety import SafetyError, densify
 from .skills import NOOK, READY_DEG, Robot, SkillError
 from .slot_eye import SURE, SlotEye
-from .slots import SIDE_NAMES, BoxView, Slots, look_at_box
+from .slots import SIDE_NAMES, BoxView, Slots, look_at_box, turned
 from .wrist import WristCam
 
 MAX_TILT = 3.0          # the gripper may tilt at most this many degrees; more, and the bar cannot enter the slot
@@ -51,6 +51,7 @@ SLIDE = 4.0             # after dropping onto the mouth, push this far inward (m
 PRESS = 3.5             # while pushing, press the hand down this far (mm) below the slot mouth
 SUNK = 2.4              # both ends are in only if the hand ends this far (mm) below the mouth. In doubt say not in: looking again is cheap, a bar wrongly taken as in gets twisted in the fingers
 TOUCH = 1.0             # while inserting, the hand suddenly lagging the command this much more (mm) means it hit the bottom: stop at once
+WIDER = 12.0            # after pressing on the bar the fingers open wider next time, up to this many mm beside it
 BUMP = 1.2              # while reaching to grip, a sudden extra lag this large (mm) means it presses on something: stop. The base lifts at about 2.7 N, and once lifted a contact cannot be seen
 SPOTS = (0.0, 0.0, 1.0, -1.0)   # offset across the slot on each insertion (mm). Look again first each time; if two tries fail the measurement may be biased, so try a little to each side
 ABOVE = 5.0             # move sideways with the bottom of the bar this far (mm) above the top of the box
@@ -98,7 +99,7 @@ class Swapper:
         self.robot, self.arm, self.kin = robot, robot.arm, robot.kin
         self.task, self.feel, self.geo, self.say = task, task["feel"], Slots.from_task(task), say
         self.local = grasp_point(self.geo.bar[1])                                 # where the middle of the bar is on the hand, once gripped
-        self.wide = grasp_point(self.geo.bar[1], self.feel["side_mm"])              # while the fingers are still open, straddling the bar
+        self.open_to(self.feel["side_mm"])
         self.travel = robot.travel = max(robot.rig["workspace"]["travel_mm"], self.geo.box[2] + self.geo.proud + 20)      # sideways moves must pass above the bar. Computed from config: if task 3 used this robot it raised travel, and task 2 could not reach that far
         self.tries = 0          # how many times the last insertion was retried
         self.stuck = False      # whether the last smooth move could not finish even with full force
@@ -114,11 +115,18 @@ class Swapper:
         self.foot = self.local                  # middle of the bar's bottom edge on the hand, computed when gripping
         self.away = ASIDE_DEG                   # which way the arm moves aside for photos; negative is to the right
         self.box: BoxView | None = None         # the box in the photo the last swap started from
+        self.ahead = False                      # the last photo was taken with the hand up straight ahead: a bit of the arm shows beside the area counted as hidden
         self.guided = self.askew = False        # the last grip went by the wrist camera; that led a finger onto the bar, so from now on only the photo counts
         self.sighted: list[float] | None = None         # how far off the photo was as seen by the wrist camera before gripping: mm forward, mm left, degrees; logged too
         self.left_at = None                     # where it last let go: (middle of the bar, closing direction)
+        self.facing: float | None = None        # heading of the box when last seen or dragged, so the slots keep their names, see slots.look_at_box
 
     # ---- helpers ----
+    def open_to(self, side_mm: float) -> None:
+        """How far each finger stays from the bar while going down. More room forgives a photo that is a few mm off, but the closing finger then pushes the box farther."""
+        self.side_mm = float(side_mm)
+        self.wide = grasp_point(self.geo.bar[1], self.side_mm)              # while the fingers are still open, straddling the bar
+
     def _q(self):
         return np.array(self.arm.state()["measured"][:5], float)
 
@@ -152,9 +160,20 @@ class Swapper:
         return -float(np.degrees(np.arcsin(up[:2] @ out / np.hypot(*out))))
 
     def _open(self):
-        self.arm.grip(self.robot.gripper.pct(self.geo.bar[1] + 2 * self.feel["side_mm"]), 0.4)
+        self.arm.grip(self.robot.gripper.pct(self.geo.bar[1] + 2 * self.side_mm), 0.4)
 
     # ---- photos ----
+    def _find_box(self, scene) -> BoxView | None:
+        view = look_at_box(scene, self.task, self.facing)
+        if view is not None:
+            self.facing = view.yaw_deg
+        return view
+
+    def forget(self) -> None:
+        """A new run. Someone may have turned the box since: its slots are named afresh."""
+        self.facing = None
+        self.open_to(self.feel["side_mm"])
+
     def shadow(self, away: float | None = None):
         """The table hidden by the arm when moved aside: the two patches measured from real photos (base, arm). Without measurements the straight-ahead shadow is rotated about the axis, which is much bigger."""
         real, away = self.robot.rig.get("aside_shadow_mm"), self.away if away is None else away
@@ -197,9 +216,10 @@ class Swapper:
             robot.fold(self._things(known)) if home else robot.ready()
         elif not start:
             known = None                                            # from here it may be hidden: aside straight away
+        self.ahead = known is not None and not robot.at_rest()
         if start or known is not None:
             scene = robot.snap(robot.rig["arm_shadow_mm"])
-            view = look_at_box(scene, self.task)
+            view = self._find_box(scene)
             if start:
                 self._noticed(scene, view)
                 if view is None or self._in_the_way(view):
@@ -207,9 +227,10 @@ class Swapper:
                     return scene, None
             if view is not None and view.bar:
                 return scene, view
+        self.ahead = False
         self.aside()
         scene = robot.snap(self.shadow())
-        return scene, look_at_box(scene, self.task)
+        return scene, self._find_box(scene)
 
     def whereabouts(self) -> BoxView | None:
         """Where the box was last known to be: by the hand's own reckoning after a swap, else in the photo before it."""
@@ -300,7 +321,7 @@ class Swapper:
         yaw, wrist = view.yaw_deg + 90, self._wrist_side(view.yaw_deg, ((xy, 2.0), (there, 2.0)))
         bearing = np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X))
         try:
-            hover = self._solve(xy, robot.travel, yaw, (-bearing, 15, 45, 60, 83 * wrist), self.wide)
+            hover = self._solve(xy, robot.travel, yaw, (-bearing, 15, 45, 60, self._wrist_guess(wrist, xy, view.yaw_deg)), self.wide)
             low = self._line(hover, xy, robot.travel, geo.box[2] + self.feel["above_mm"], yaw, self.wide)[-1]
             above = self._keep_elbow(xy, robot.travel - geo.box[2], yaw, low, self.wide)            # from here on the elbow need not move; going straight down is enough to grip
             # both slots must be reachable with margin: once gripped, position and tilt drift a little, and it must not turn out to be unreachable only then
@@ -324,7 +345,7 @@ class Swapper:
 
     def _take(self, view: BoxView, to: str) -> None:
         """Grip the bar; when a finger comes down on it instead, lift and try again elsewhere at once, the hand is right above it. Going down in the same place again would end the same way."""
-        aside = [0.0, SIDESTEP, -SIDESTEP]                      # mm across the bar from where the photo puts it
+        aside = [0.0, 0.0, SIDESTEP, -SIDESTEP]                 # mm across the bar from where the photo puts it; the second time with the fingers open wider, see open_to
         while True:
             off = aside[0]
             a = np.radians(view.yaw_deg)
@@ -339,7 +360,7 @@ class Swapper:
                     aside.pop(0)
                     if not aside:
                         raise
-                    why = f"Trying {SIDESTEP:.0f} mm to the {'left' if aside[0] > 0 else 'right'} of there"
+                    why = f"Trying {SIDESTEP:.0f} mm to the {'left' if aside[0] > 0 else 'right'} of there" if aside[0] else "Trying again with the fingers open wider"
                 self.say(f"{exc}. {why}")
 
     def _grasp(self, view: BoxView, to: str, way=None):
@@ -347,7 +368,7 @@ class Swapper:
         robot, geo, f = self.robot, self.geo, self.feel
         xy, yaw, hover = way or self.plan(view, to)
         path = [*self._approach(hover, self.wide), hover]        # finally, in the air, set the elbow to its gripping angle; it need not move again on the way down
-        self.arm.grip(robot.gripper.pct(geo.bar[1] + 2 * f["side_mm"]))
+        self.arm.grip(robot.gripper.pct(geo.bar[1] + 2 * self.side_mm))
         try:
             robot._go(path, tol=NEAR_DEG)       # straighten out what little remains on the way down
         except SafetyError as exc:
@@ -374,6 +395,7 @@ class Swapper:
         if at > tip + 4:                        # resting on the top of the bar would be over 7 mm high; a mm or two short is just not quite arrived and still grips
             self.arm.comply()
             back_off()
+            self.open_to(min(self.side_mm + 5.0, WIDER))          # the photo may be off by more than the room beside the bar: more room next time
             raise SkillError("blocked", f"the fingers stopped {at:.0f} mm above the table instead of the planned {tip:.0f} mm; they may be pressing on the bar or the box")
         self.mark = self.bar = None
         across = np.array([np.cos(np.radians(yaw)), np.sin(np.radians(yaw))])
@@ -389,7 +411,7 @@ class Swapper:
             self._open()
             back_off()
             raise SkillError("missed", f"the fingers closed to {gap:.0f} mm apart but the bar is {geo.bar[1]:.0f} mm thick, not gripped properly")
-        robot.holding = {"name": "white bar", "width_mm": geo.bar[1], "tip_mm": tip, "side_mm": f["side_mm"], "y_mm": 0.0}
+        robot.holding = {"name": "white bar", "width_mm": geo.bar[1], "tip_mm": tip, "side_mm": self.side_mm, "y_mm": 0.0}
         self.arm.comply()           # do not leave force on the hand
 
     def _sight(self, view: BoxView) -> BoxView | None:
@@ -433,12 +455,18 @@ class Swapper:
         """
         over = {}
         for side in self.task["wrist_sides"]:
-            turns = [side * ((yaw - np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)) + 90) % 180 - 90) + more for xy, more in places]
+            turns = [(side * turned(xy, yaw) + 110) % 180 - 110 + more for xy, more in places]        # crosswise the wrist is about straight, a little past it either way will do
             over[side] = 91.5 + max(turns) - self.kin.limits[4, 1]
             if over[side] <= 0:
                 return side
         side = min(over, key=over.get)
         raise SkillError("turn_box", f"the wrist would hit its limit; please turn the slot box about {np.ceil(over[side] + 1):.0f} degrees {'clockwise' if side > 0 else 'counter-clockwise'} (seen from above)")
+
+    @staticmethod
+    def _wrist_guess(side: int, xy, yaw: float) -> float:
+        """Roughly how far the wrist will be turned (degrees) to grip a bar whose long side heads yaw, turning towards side. Where the solver starts looking."""
+        turn = (side * turned(xy, yaw) + 110) % 180 - 110
+        return side * (83.0 if turn > -60 else 90.0 + turn)
 
     def _draw(self, view: BoxView, lowest: float = np.inf) -> Seat:
         """Pull the bar out and, while doing so, find out where the original slot is now.
@@ -483,7 +511,7 @@ class Swapper:
     def _glide(self, path, firm: float = 3.5, speed: float | None = None, press=None) -> float:
         """How to move close to the box: continuous, smooth and slow, so the hand does not bob and the box does not shake. With press given, stop on touching the bottom. Returns the final fingertip height."""
         path = densify(np.vstack([self.robot._ref()[:5], np.atleast_2d(path)]))
-        self.robot.env.check(path, self.robot._gap())
+        self.robot.env.check(path, self.robot._gap(), moving=True)
         self.stuck = self.arm.glide(path[1:], speed or self.feel["speed"], firm, press).status == "stuck"
         return self._tip()
 
@@ -669,7 +697,7 @@ class Swapper:
         robot = self.robot
         self._lift(self.seats[side])
         self._carry(self._turn_away)
-        view = look_at_box(robot.snap(self.shadow()), self.task)
+        view = self._find_box(robot.snap(self.shadow()))
         if view is not None:
             a = np.radians(view.yaw_deg)
             left = np.array([-np.sin(a), np.cos(a)])

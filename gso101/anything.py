@@ -255,7 +255,7 @@ class Mover(Stacker):
             return f"the fingers closed to only {gap:.0f} mm apart, {self._name()} was not caught"
         self.arm.comply()
         self.turn, self.held = turn, np.array([FIXED_FACE_X + gap / 2, 0.0, TIP_Z - height])
-        robot.holding = {"name": "thing", "width_mm": gap, "tip_mm": height, "side_mm": side, "y_mm": 0.0}
+        robot.holding = {"name": "thing", "width_mm": gap, "tip_mm": height, "side_mm": side, "off_mm": [0.0, 0.0]}
         robot.travel = self.high - height                           # from now on this is the height at which the bottom of the object travels
         self._glide(self._straight(self._bottom()[:2], 12.0), 0.5)
         self._still_held()

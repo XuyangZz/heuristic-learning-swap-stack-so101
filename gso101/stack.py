@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 
 from .checks import base_shift, ring_kept
+from .fetch import PostFetch
 from .kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, Unreachable, grasp_point
 from .seek import Seek
 from .rings import STRANGER, Parts, PartsView, look_at_parts, merged, not_mat, on_edge, strangers
@@ -101,6 +102,7 @@ CROOKED = 7.0               # a ring crooked more than this in the fingers (degr
 # when the wrist picture is unclear and it must move aside to photograph again: offsets to the left in turn; if it hit the post top last time, how much deeper
 OVER = 14.0                 # pass at least this high above the post. Stiff joints: moving fast, the hand runs well below the command
 ASIDE = ((60.0, 150.0), (-60.0, 150.0), (68.0, 185.0), (-68.0, 185.0))        # where the arm moves aside for photos: direction (degrees) and distance from the axis (mm)
+AHEAD = (0.0, 150.0)        # the ready pose, straight ahead: on the way to wherever comes next, if it hides none of the parts
 FINGER = (17.0, 11.0)       # how far the fingers reach out along the closing direction, and their half width (mm), to judge whether they would hit neighbours
 # lifting from rest or folding back, the arm sweeps low: this far straight ahead and this far each side (mm). Edges of objects must not enter either
 START_SWEEP = (226.0, 24.0)
@@ -129,12 +131,14 @@ class Stacker:
         self.high = max(robot.travel, self.parts.top + OVER, self.parts.level(last) + self.parts.rings[last].height + OVER) if self.parts else float(self.feel["travel_mm"])        # fingertips travel this high with an empty hand, clear of a full stack
         robot.travel = self.high        # changes to the height of the ring's bottom when holding a ring, see pick and _release
         self.reached = np.inf                   # how high the hand really travels coming over (far out it cannot reach high)
+        self.fetch = PostFetch(self) if self.parts else None         # brings the post in from beyond the upright hand
         self.held, self.turn = None, 0.0        # centre of the ring's bottom on the hand; how far the wrist is turned beyond "fingers inside and outside"
         self.view: PartsView | None = None
         self.strange = robot.__dict__.setdefault("strange", [])      # where other things on the table are, see rings.strangers. Stays with the robot for the next round
         self.ground = None              # photo taken while holding a ring, to find free space to put it back
         self.felt = None                # the rings the hand has felt going on, bottom to top
         self.keep = lambda image: None  # every photo is handed to it to be saved
+        self.ahead = False              # the last photo was taken from straight ahead, see aside
         self.fresh = False              # the arm has not moved since the photo, so what was seen still holds
         self.expect = None              # to check on the way to the next ring: which rings should be on the post, see _glance
         eye = robot.rig["cameras"]["wrist"].get("hand_eye")
@@ -185,7 +189,7 @@ class Stacker:
 
     def _glide(self, path, speed=None, firm=3.5, press=None, mind=(), soft=False, tight=()):
         self.fresh, path = False, densify(np.vstack([self.robot._ref()[:5], np.atleast_2d(path)]))
-        self.robot.env.check(path, self.robot._gap())
+        self.robot.env.check(path, self.robot._gap(), moving=True)
         return self._run(path, speed or self.feel["speed"], firm, press, mind, soft=soft, tight=tight)
 
     def _run(self, path, speed, firm=3.5, press=None, mind=(), landing=False, soft=False, tight=()):
@@ -250,6 +254,8 @@ class Stacker:
         """The table hidden with the arm here, plus the base: the two patches measured from real photos (fingertips 60 degrees left/right, 150 mm from the axis), rotated and stretched for other angles and distances.
         Without measurements the straight-ahead shadow of the folded arm is rotated with the hand, which is much bigger."""
         a, real = np.radians(bearing), self.robot.rig.get("aside_shadow_mm")
+        if (bearing, radius) == AHEAD:
+            return np.array(self.robot.rig["arm_shadow_mm"], np.float32)
         if real:
             side = 1 if bearing > 0 else -1
             more, arm = a - side * np.radians(60.0), np.array(real["left" if side > 0 else "right"], float) - [PAN_AXIS_X, 0]
@@ -270,16 +276,18 @@ class Stacker:
         v = self.view
         return [] if v is None else [*v.rings.values(), *([v.peg] if v.peg is not None else [])]
 
-    def clear_views(self, places) -> list:
-        """The places in ASIDE where the arm does not hide any of places."""
-        return [s for s in ASIDE if all(cv2.pointPolygonTest(self._shadow(*s), (float(p[0]), float(p[1])), True) < -28 for p in places)]
+    def clear_views(self, places, spots=ASIDE) -> list:
+        """The spots where the arm does not hide any of places."""
+        return [s for s in spots if all(cv2.pointPolygonTest(self._shadow(*s), (float(p[0]), float(p[1])), True) < -28 for p in places)]
 
     def aside(self, other_side: bool = False, spots=None):
-        """Move the arm aside; returns the hidden table. Picks a direction that hides no part and turns least; with spots, only among those. From rest, first rise properly straight ahead, then turn."""
+        """Move the arm out of the way for a photo; returns the hidden table. Straight ahead if it is known where all the parts are and that hides none; otherwise to the side that hides no part and turns least.
+        With spots, only among those. From rest, first rise properly straight ahead, then turn."""
         robot = self.robot
         local = self.held if robot.holding else grasp_point(30)
         now = -float(robot._ref()[0])
-        spots = spots or ([s for s in ASIDE if s[0] * now < 0] if other_side else self.clear_views(self._known()))
+        self.ahead = not (spots or other_side or robot.holding or robot.at_rest()) and self.view is not None and self.view.whole(self.parts) and bool(self.clear_views(self._known(), (AHEAD,)))
+        spots = [AHEAD] if self.ahead else spots or ([s for s in ASIDE if s[0] * now < 0] if other_side else self.clear_views(self._known()))
         if robot.at_rest():
             self._travel(robot.ready_pose(local))
         for straighten in (False, True):
@@ -339,7 +347,7 @@ class Stacker:
                     break
                 scene = self.snap(self.aside())
                 view = look_at_parts(scene, self.parts, self.felt)
-        if view.whole(self.parts) and not robot.holding:            # with all three recognised, the rest is other things. Do not update otherwise, or fallen parts would be counted
+        if view.whole(self.parts) and not robot.holding and not (aside and self.ahead):            # with all three recognised, the rest is other things. Do not update otherwise, or fallen parts would be counted; nor from straight ahead, where a bit of the arm shows
             self._remember_strangers(scene, view)
         self.view, self.ground, self.fresh = view, scene if robot.holding else None, True
         return scene, view
@@ -630,30 +638,130 @@ class Stacker:
         return [t for t in (0.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 75.0, -75.0, 90.0, -90.0) if self.room(xy, radius, t, others) >= 3]
 
     def _bring_in(self, view: PartsView, name: str) -> PartsView:
-        """A ring farther out than the upright hand can grab (with workspace.far_mm): take it with the hand leaning, set it down nearer and look again."""
-        robot, ring, xy, label = self.robot, self.parts.rings[name], view.rings[name], self.parts.names[name]
-        if robot.env.far <= robot.env.ws["radius_mm"][1]:
+        """A ring farther out than the upright hand can grab (with workspace.far_mm): bring it nearer and look again."""
+        if name not in self.out_of_reach(view):
             return view
-        others = [(view.peg, self.parts.base / 2), *((p, self.parts.rings[n].outer / 2) for n, p in view.rings.items() if n != name), *self._strangers()]
-        for turn in self._turns(xy, ring.outer / 2, others):
-            try:
-                self.reach_down(name, xy, turn)
-                return view
-            except (Unreachable, SafetyError):
-                continue
-        spot = self._near_spot(name, xy, others)
-        if spot is None:
-            return view                                          # planning says why
-        self.say(f"  the {label} is {np.hypot(xy[0] - PAN_AXIS_X, xy[1]):.0f} mm out, too far for the upright hand: bringing it nearer with the hand leaning")
-        spec = {"shape": {"type": "cylinder", "diameter_mm": ring.outer, "height_mm": ring.height}, "grasp": {"width_mm": ring.outer, "tip_mm": self.feel["tip_mm"][name]}}
-        robot._pick_at(label, spec, np.asarray(xy, float), [], None, onto=spot)
-        robot.place(spot, 0.0, top_mm=ring.height)
-        robot.ready()
-        robot.travel, self.fresh = self.high, False
+        try:
+            self._put_nearer(view, name)
+        except SkillError as exc:
+            if exc.code == "crowded":
+                return view                                      # planning says why
+            raise
         view = self.look()[1]
         if view is None or name not in view.rings:
-            raise SkillError("not_found", f"the {label} was not found after bringing it nearer")
+            raise SkillError("not_found", f"the {self.parts.names[name]} was not found after bringing it nearer")
         return view
+
+    def _put_nearer(self, view: PartsView, name: str, keep_off=()) -> dict:
+        """Take a ring with the hand leaning as far as needed and set it down where the upright hand can grab it, or, from very far out, half way there. keep_off are
+        (position, radius) of places to leave free."""
+        robot, ring, xy, label = self.robot, self.parts.rings[name], view.rings[name], self.parts.names[name]
+        others = [(view.peg, self.parts.base / 2), *((p, self.parts.rings[n].outer / 2) for n, p in view.rings.items() if n != name), *self._strangers(), *keep_off]
+        spec = {"shape": {"type": "cylinder", "diameter_mm": ring.outer, "height_mm": ring.height}, "grasp": {"width_mm": ring.outer, "tip_mm": self.feel["tip_mm"][name]}}
+        away, failed = float(np.hypot(xy[0] - PAN_AXIS_X, xy[1])), SkillError("crowded", f"no free place in front of the arm for the {label}")
+        spots = [p for p in [self._near_spot(name, xy, others), *self._half_way(name, xy, others)] if p is not None]
+        self.say(f"  the {label} is {away / 10:.0f} cm out: bringing it nearer")
+        if spots and robot.at_rest():
+            robot.unfold_towards(xy, self._things(view))
+        for spot in spots:
+            try:
+                robot._pick_at(label, spec, np.asarray(xy, float), [], None, onto=spot)
+            except SkillError as exc:
+                robot.travel, self.fresh = self.high, False
+                if exc.code != "out_of_reach":
+                    raise
+                failed = exc                                    # with a lean that also gets there: try the next place
+                continue
+            try:
+                robot.place(spot, 0.0, top_mm=ring.height)
+            except SkillError:
+                if robot.holding:                               # never stay stretched out with it: put it down as near as this lean allows
+                    lean = robot.holding["lean"]
+                    robot.place(np.asarray(xy, float), 0.0, top_mm=ring.height, lean=lean)
+                raise
+            finally:
+                robot.travel, self.fresh = self.high, False
+            self.view = PartsView(view.peg, view.on, {**view.rings, name: spot})                # so that moving aside for the next photo does not hide it
+            return {"what": label, "to_mm": np.round(spot, 1).tolist()}
+        raise failed
+
+    def _half_way(self, name: str, xy, others) -> list:
+        """Free places on the way in for a ring too far out to come all the way in one go: the hand keeps about the same lean while it holds something."""
+        ring, away, out = self.parts.rings[name], float(np.hypot(xy[0] - PAN_AXIS_X, xy[1])), []
+        bearing = float(np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)))
+        for r in (280.0, 300.0, 260.0, 320.0):
+            if r > away - 40.0:
+                continue
+            for off in (0.0, 12.0, -12.0, 24.0, -24.0, 36.0, -36.0, 50.0, -50.0):
+                b = np.radians(np.clip(bearing + off, -60.0, 60.0))
+                p = np.array([PAN_AXIS_X + r * np.cos(b), r * np.sin(b)])
+                if all(np.hypot(*(p - q)) > ring.outer / 2 + size + 30.0 for q, size in others):
+                    out.append(p)
+                    break
+        return out
+
+    def bring_nearer(self, view: PartsView, far: list[str]) -> dict:
+        """One of the things that stand too far for stacking (see out_of_reach) is brought nearer. Look again afterwards. Raises SkillError if none can.
+
+        The post first: rings fetched before it would stand where it has to go. If a ring is in its way that goes aside, and whatever is moved while the post is still out there
+        stays clear of its way."""
+        usual, lane, blocking = ("crowded", "out_of_reach"), [], []
+        failed = SkillError("out_of_reach", "nothing can be brought nearer")
+        if "peg" in far:
+            try:
+                done = self.fetch.bring(view)
+                self.fresh, self.view = False, PartsView(np.array(done["to_mm"]), view.on, view.rings)
+                return done
+            except SkillError as exc:
+                if exc.code not in usual:
+                    raise
+                failed = exc
+            lane, blocking = self.fetch.lane(view)
+        order = [*blocking, *sorted((n for n in far if n != "peg" and n not in blocking), key=lambda n: float(np.hypot(*(view.rings[n] - [PAN_AXIS_X, 0]))))]
+        for name in order:
+            try:
+                return self._put_nearer(view, name, lane)
+            except SkillError as exc:
+                if exc.code not in usual:
+                    raise
+                failed = exc
+        raise failed
+
+    def out_of_reach(self, view: PartsView, spare=(-6.0, 8.0)) -> list[str]:
+        """What stands too far (or the post too close to the base) for stacking: "peg" or names of rings; empty if everything still to do can be reached. Only of use with
+        workspace.far_mm: then such things can be fetched. spare: the post must also be in reach this many mm farther in and farther out, for each ring going on may push it a little."""
+        robot, parts, held, far = self.robot, self.parts, self.held, []
+        if robot.env.far <= robot.env.ws["radius_mm"][1]:
+            return far
+        left = [n for n in parts.order if n not in view.on]
+
+        def reached(motion) -> bool:
+            try:
+                motion()
+                return True
+            except (Unreachable, SafetyError):
+                return False
+        try:
+            view = PartsView(np.asarray(view.peg, float), view.on, view.rings)
+            for name in left:
+                if not any(reached(lambda: self.reach_down(name, view.rings[name], turn)) for turn in self._turns(view.rings[name], parts.rings[name].outer / 2, [])):
+                    far.append(name)
+            for name in left:
+                self.held = np.array([FIXED_FACE_X + parts.rings[name].outer / 2, 0.0, TIP_Z - self.feel["tip_mm"][name]])
+                spots = [(view.peg + d * self._out(view.peg)[0], side) for d in (0.0, *spare) for side in (-4.0, 4.0)]
+                if not all(reached(lambda: self._gets_over(name, p, side)) for p, side in spots):
+                    return ["peg", *far]
+        finally:
+            self.held = held
+        return far
+
+    def _gets_over(self, name: str, peg, side: float) -> None:
+        """Whether the hand gets the ring (self.held says how it holds it) onto a post there. Raises Unreachable or SafetyError if not. Coming in, the ring travels above the top of the
+        post: far out that is what fails first (2026-12-31, simulation: 26 cm out the scoop could be reached, the way to it not, and the ring had already been picked up)."""
+        start, sweep, flat = self._catch_path(name, peg, side, 0.0)
+        self.robot.env.check(densify(np.vstack([*start, *sweep, *flat])), self.parts.rings[name].outer)
+        self.robot._solve(self.kin.point(start[0], self.held)[:2], self.parts.top + OVER, self.held, self.kin.jaw_yaw_deg(start[0]), seed_deg=start[0], near=True)
+        self._reach(peg, self.parts.top + 4.0 - self.feel["tip_mm"][name], self.held + [CAGE, 0, 0], seed=start[0], turn=0.0)           # and with the fingers open up again, clear of the top
 
     def _near_spot(self, name: str, xy, others):
         """Free table space the upright hand can grab the ring from, towards the side it came from."""
@@ -682,9 +790,14 @@ class Stacker:
         rest = [(p, parts.rings[n].outer / 2) for n, p in view.rings.items() if n != name] + self._strangers()
         if 0.0 not in self._turns(peg, ring.outer / 2, rest):
             raise SkillError("crowded", "something is too close to the post for the fingers; please keep it more than 5 cm away")
-        for turn in self._turns(xy, ring.outer / 2, rest + [(peg, parts.base / 2)]):
+        turns, out = self._turns(xy, ring.outer / 2, rest + [(peg, parts.base / 2)]), self._out(xy)[0]
+        tries = [(t, (0.0,)) for t in turns]
+        if self.fetch.able():               # beside the base there is little room: rather a wrist angle that still works after the wrist camera has corrected the hand by a few mm
+            tries = [(t, (0.0, 4.0, -4.0)) for t in turns] + tries
+        for turn, off in tries:
             try:
-                self.reach_down(name, xy, turn)
+                for d in off:
+                    self.reach_down(name, xy + d * out, turn)
                 break
             except (Unreachable, SafetyError):
                 continue
@@ -693,7 +806,7 @@ class Stacker:
         self.held = np.array([FIXED_FACE_X + ring.outer / 2, 0.0, TIP_Z - self.feel["tip_mm"][name]])
         try:
             for side in (-4.0, 4.0):                        # retries shift left and right, which must be reachable too
-                robot.env.check(densify(np.vstack(self._catch_path(name, peg, side, 0.0))), ring.outer)
+                self._gets_over(name, peg, side)
         except (Unreachable, SafetyError) as exc:
             raise SkillError("out_of_reach", f"the post is at ({peg[0]:.0f}, {peg[1]:.0f}) mm and the arm cannot get into a posture at the height of its top; please move it towards about 20 cm straight ahead") from exc
         return turn
@@ -1294,7 +1407,7 @@ class Stacker:
             self.arm.grip(robot.gripper.pct(ring.outer - SHUT))
             if robot._gap() < ring.outer - HELD:
                 robot.holding, robot.travel = None, self.high
-                self._glide(self._apart(x, y, np.linspace(above, self.high, 6)[1:] - tip, CAGE), 0.8)
+                self._glide(self._clear_of(x, y, above, tip, name), 0.8)
                 return True
             if more < 2:
                 self.arm.comply()
@@ -1324,6 +1437,21 @@ class Stacker:
             q = self._reach((x, y), h, self.held + [side, 0, 0], seed=q)
             path.append(q)
         return path
+
+    def _clear_of(self, x, y, start, tip: float, name: str) -> list:
+        """The ring is on: from fingertip height start straight up to travel height. Far out the hand does not get that high above the post (2026-12-31, simulation: 26 cm out it stopped
+        there, with the ring on); then it comes in while rising, as soon as the fingertips are above everything."""
+        xy, out, top = np.array([x, y], float), self._out((x, y))[0], max(self.parts.top, self.parts.level(name) + self.parts.rings[name].height) + 3.0
+        for back in (0.0, 12.0, 24.0, 36.0):
+            path, q = [], self.robot._ref()[:5]
+            try:
+                for h in np.linspace(start, self.high, 8)[1:]:
+                    q = self._reach(xy - out * back * np.clip((h - top) / max(self.high - top, 1.0), 0.0, 1.0), h - tip, self.held + [CAGE, 0, 0], seed=q)
+                    path.append(q)
+                return path
+            except Unreachable:
+                if back == 36.0:
+                    raise
 
     def _lift(self):
         """Lift straight up and wait a little: a crooked post stands higher, so let the base settle before moving away. If too far to reach that height, pull in while lifting."""

@@ -143,17 +143,29 @@ class _Model:
         return canvas
 
 
+def _beside_mat(bgr) -> tuple[np.ndarray, np.ndarray]:
+    """How much each pixel differs from the mat around it: (brightness, green to red)."""
+    lab = cv2.cvtColor(cv2.GaussianBlur(bgr, (3, 3), 0), cv2.COLOR_BGR2LAB)
+    h, w = lab.shape[:2]
+    small = cv2.resize(lab, (w // 8, h // 8), interpolation=cv2.INTER_AREA)
+    return tuple(lab[..., k].astype(np.int16) - cv2.resize(cv2.medianBlur(small[..., k], 61), (w, h), interpolation=cv2.INTER_LINEAR) for k in (0, 1))
+
+
 def not_mat(bgr) -> np.ndarray:
     """Places that are not mat: not as green as the surrounding mat, and not a shadow (shadows are much darker). The shaded sides of white parts count too.
 
     Where the mat reflects light it turns greyish, about as green as white, and only brightness can tell: much brighter than the surroundings also counts.
     """
-    lab = cv2.cvtColor(cv2.GaussianBlur(bgr, (3, 3), 0), cv2.COLOR_BGR2LAB)
-    h, w = lab.shape[:2]
-    small = cv2.resize(lab, (w // 8, h // 8), interpolation=cv2.INTER_AREA)
-    light, green = (lab[..., k].astype(np.int16) - cv2.resize(cv2.medianBlur(small[..., k], 61), (w, h), interpolation=cv2.INTER_LINEAR) for k in (0, 1))
+    light, green = _beside_mat(bgr)
     # bright edges bloom a little in real photos; take a larger colour difference, or an empty post and one with the flat ring are hard to tell apart
     return ((green > 14) & (light > -30) | (light > 38)).astype(np.uint8)
+
+
+def in_shade(bgr) -> np.ndarray:
+    """What is dark but not green: a side face turned away from the light, far from the middle of the picture. Shadows on the mat stay greenish. Black cables look the same,
+    so this only excuses a side face that should be there and looks too dark; nothing is recognised by it."""
+    light, green = _beside_mat(bgr)
+    return (green > 22) & (light > -75)
 
 
 def strangers(scene: Scene, ours, bodies=()) -> list[np.ndarray]:
@@ -189,13 +201,14 @@ def strangers(scene: Scene, ours, bodies=()) -> list[np.ndarray]:
     return out
 
 
-def _fit(cam, blob, solid, solids, loose, visible):
+def _fit(cam, blob, solid, solids, loose, visible, shade=None):
     """Adjust the position until photo and drawing look most alike. Returns (x, y, match of the up-facing faces, overall match, share not hidden), all 0-1."""
     zoom, (ys, xs) = 2, np.nonzero(blob)
     x0, y0, x1, y1 = max(0, xs.min() - 30), max(0, ys.min() - 30), min(blob.shape[1], xs.max() + 31), min(blob.shape[0], ys.max() + 31)
     size = ((x1 - x0) * zoom, (y1 - y0) * zoom)
     seen = cv2.resize(visible[y0:y1, x0:x1], size, interpolation=cv2.INTER_NEAREST) > 0
     white, body = ((cv2.resize(m[y0:y1, x0:x1].astype(np.float32), size, interpolation=cv2.INTER_LINEAR) > 0.5) & seen for m in (blob, solid))
+    dim = np.zeros(white.shape, bool) if shade is None else (cv2.resize(shade[y0:y1, x0:x1].astype(np.float32), size, interpolation=cv2.INTER_LINEAR) > 0.5) & ~body
     widest = max(solids, key=lambda s: s[1])            # the centre of the largest up-facing face is about the centre of this white patch
     start = cam.to_table([[xs.mean(), ys.mean()]], widest[3])[0]
     model = _Model(cam, solids, loose, start, white.shape, np.array([x0, y0]), zoom)
@@ -203,6 +216,7 @@ def _fit(cam, blob, solid, solids, loose, visible):
     def match(p):
         want = model.draw(p)
         top, whole = want == WHITE, (want > OUT) & seen
+        whole = whole & (top | ~dim)                    # a side face in the shade does not count as missing
         tops = np.count_nonzero(top & white) / max(1, np.count_nonzero(top & seen) + np.count_nonzero((want == OUT) & white))
         both = np.count_nonzero(whole & body)
         return tops, 0.6 * tops + 0.4 * both / max(1, np.count_nonzero(whole) + np.count_nonzero(body) - both)
@@ -320,7 +334,8 @@ def _look(scene: Scene, parts: Parts, expect, near, labels, blobs) -> PartsView:
     states += [(on, r) for on, _ in states for r in parts.order if r not in on]
     shapes = {("peg", s): (parts.solids(*s), False) for s in states}
     shapes.update({("ring", r): (parts.loose(r), True) for r in parts.order})
-    fits = {(i, key): _fit(cam, labels == i, solid * (ours == i), *shape, scene.visible) for i in blobs for key, shape in shapes.items()}
+    shade = in_shade(scene.image)
+    fits = {(i, key): _fit(cam, labels == i, solid * (ours == i), *shape, scene.visible, shade) for i in blobs for key, shape in shapes.items()}
 
     # try each white patch as each thing and keep the highest total. Only the excess over WEAK counts, so two barely passable explanations cannot beat one very certain one
     # unrecognised white patches cost nothing: there may be other things on the table
