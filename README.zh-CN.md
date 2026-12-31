@@ -1,4 +1,6 @@
-# gemini-so101
+# heuristic-learning-swap-stack-so101
+
+用**启发式学习**让 SO-101 机械臂完成换槽、套环和抓放：编程 agent 写代码，再根据反馈一轮轮改。
 
 用一句话指挥 SO-101 机械臂。**Gemini Robotics-ER 看图做决定，本地代码负责测量、运动和安全。** 不需要训练数据，也不训练策略。
 
@@ -40,11 +42,12 @@
 - **环顶在柱顶、左右找洞的动作，在真机上一次也没触发过**，只在仿真里验证过。
 - **刚放下的环重新夹可能夹空**：松手时它会滑开几毫米，程序仍按放下的位置去夹。
 - **照片和机械臂可能差几毫米**（第一晚桌子一侧差 6 mm），足以让抓取失败。`tools/check_wrist.py` 会显示，`--practice aim` 能修正（真机上修完剩 0.8 mm）。不过 `aim` 是给套环做的：在作者的机械臂上，做完后任务二的盒子反而偏了 4 到 6 mm。任务二夹之前会用腕部相机看一眼来补上，所以腕部相机要标定；没有标定或被碰歪时，它会往两边各挪一点再试。
-- **头顶照片里的高物体。** 标定纸平铺时定不出镜头中心，那次偏了 31 像素，套对的叠环会被读成“顺序错了”（两晚都是）。
+- **头顶照片里的高物体。** 标定纸平铺时定不出镜头中心，那次偏了 31 像素，套对的叠环会被读成“顺序错了”（两晚都是）。我们手上有 46 张这样的照片：用标定纸的标定一张都读不对，用机械臂自己的标定（`tools/self_calibrate.py`）读对 39 张。
 - 任务二经常提示腕部相机看不清盒子（4 次换槽出现 3 次，后来 10 次里 3 次），这时它按手拔出白条时感觉到的槽位来放，每次都放进去了。
 - Gemini 可能看错照片（有一次把套着扁环的台柱当成空的），这时程序会请人处理。
 - 舵机和相机驱动是为发布重写的，只在作者的机械臂上跑过。
 - **够到约 28 cm 以外**（手向前倾，见[下文](#伸得更远可选)）默认关闭。真机上只试过把手伸到 43 cm；远处做的所有事（标定、抓放、把盒子、柱子和环搬近）都只在仿真里跑过。盒子转任意角度也是如此。
+- **`tools/self_calibrate.py` 还没让真的机械臂动过。** 只在仿真里、以及用作者机械臂以前的照片验证过，数字见[第 5、6 步合成一步](#第-56-步合成一步机械臂自己标定)。
 
 ## 交给你的 agent 带你做
 
@@ -65,8 +68,8 @@
 需要 [uv](https://docs.astral.sh/uv/)。Linux 上仿真用 EGL 渲染；没有显卡就设 `MUJOCO_GL=osmesa`（要先装 OSMesa）。macOS 上也能跑仿真（有一个识别测试结果不同）；真机需要 Linux。
 
 ```bash
-git clone <本仓库地址> gemini-so101
-cd gemini-so101
+git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git
+cd heuristic-learning-swap-stack-so101
 uv sync
 uv run python -m sim.watch          # 然后打开 http://localhost:8765
 ```
@@ -137,7 +140,7 @@ uv run python tools/try_gemini.py
 | **头顶相机** | USB 网络摄像头，能出 1280×720 MJPG 30 fps；离桌面约 55 cm、在底座前方约 30 cm，几乎垂直向下（倾斜 15° 以内）。高度和位置决定东西能放在哪，[见下文](#哪些条件决定东西能放在哪)。 |
 | **腕部相机** | 同样的摄像头固定在夹爪上，朝着指尖（SO-ARM100 项目有可打印的支架）。任务二、三和 `anything` 需要它。 |
 | **绿色桌垫** | 整个工作区下面铺一块纯色、不反光的**绿色**桌垫。找物体靠它。 |
-| **标定纸** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf)：A4、横向、按 100% 打印，用尺子量一下上面的 100 mm 校验线。 |
+| **标定纸** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf)：A4、横向、按 100% 打印，用尺子量一下上面的 100 mm 校验线。让机械臂[自己标定](#第-56-步合成一步机械臂自己标定)头顶相机的话，只跑任务一就不用打印；任务二、三的腕部相机仍要用它标一次（第 7 步）。 |
 | **物体** | 任务一：边长约 3 cm 的方块（绿色以外的任何颜色）和直径约 14 cm 的白色纸盘。任务二、三：白色 3D 打印件，见下。 |
 | **电脑** | Linux，有接机械臂和两个相机的 USB 口。另需 `ffmpeg`（每次运行都会录像）、`v4l-utils` 和 `psmisc`（用于检查）。 |
 | **电源开关** | 伸手可及、能**立刻**切断机械臂电源的东西。 |
@@ -156,7 +159,7 @@ uv run python tools/try_gemini.py
 
 ### 哪些条件决定东西能放在哪
 
-东西能放的地方，是三块区域的重叠：手臂够得到的、头顶相机能**完整**看到的、桌面空着的。这三块都取决于机械臂和相机怎么装，所以你的范围会和作者的不同。相机标定好以后（第 5 步），下面这条命令会把范围画在你自己的桌面照片上，并说明被什么限制住了（机械臂不动）：
+东西能放的地方，是三块区域的重叠：手臂够得到的、头顶相机能**完整**看到的、桌面空着的。这三块都取决于机械臂和相机怎么装，所以你的范围会和作者的不同。相机标定好以后（第 5 步，或让机械臂自己标定），下面这条命令会把范围画在你自己的桌面照片上，并说明被什么限制住了（机械臂不动）：
 
 ```bash
 uv run python tools/range.py
@@ -201,7 +204,7 @@ sudo apt install ffmpeg v4l-utils psmisc
 ```
 
 ```bash
-git clone <本仓库地址> gemini-so101 && cd gemini-so101 && uv sync
+git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git && cd heuristic-learning-swap-stack-so101 && uv sync
 ```
 
 离线测试全部跑在仿真里（可选）。每个进程会涨到 3–4 GB，机器小就把 `-n` 调低，或者一次只跑一个文件：
@@ -247,7 +250,7 @@ ls -l /dev/v4l/by-id/ /dev/v4l/by-path/    # 两个相机（取以 -video-index0
 ```
 
 - 两个同型号摄像头的 `by-id` 名字常常一样：这时用 `by-path`，并且每个相机固定插在同一个 USB 口上。
-- `cameras.top.rough`：头顶相机装在哪里，用卷尺量。`above_mm` 依次是：向前（到底座前沿的距离**加 65**）、偏左（相对底座中线）、离桌面的高度。`turn_deg`：照片里机械臂在下方填 0，在左边填 90，在右边填 -90。**高度要量到约 1 cm 以内**：标定用它推出焦距。
+- `cameras.top.rough`：头顶相机装在哪里，用卷尺量。`above_mm` 依次是：向前（到底座前沿的距离**加 65**）、偏左（相对底座中线）、离桌面的高度。`turn_deg`：照片里机械臂在下方填 0，在左边填 90，在右边填 -90。**高度要量到约 1 cm 以内**：标定用它推出焦距。（只有用标定纸的第 5 步要这些数；让机械臂自己标定就不用量。）
 
 机械臂折叠在休息位（断电时自己也能保持这个姿势），打开电源，运行只读检查。如果你的臂和作者的休息姿势不一样，它会提示你改 `arm.rest_deg`：
 
@@ -260,6 +263,42 @@ uv run python tools/preflight.py --servos
 ### 4. 量你自己的物体
 
 打开 `config/tasks/cube_plate.yaml`（任务二、三还要改 `slot_swap.yaml`、`ring_stack.yaml`），填**你的**尺寸，然后设 `measured: true`。在那之前真机拒绝运行该任务。任务三要量哪 11 个尺寸见 [docs/ring_sizes.svg](docs/ring_sizes.svg)。
+
+### 第 5、6 步合成一步：机械臂自己标定
+
+机械臂可以拿自己当标定板：不用标定纸，不用方块，不用卷尺。这是新功能，**还没在会动的真机上跑过**（见下表）；手动的第 5、6 步是验证过的做法。
+
+**它做什么：** 机械臂在桌面上方摆十二个姿势，头顶相机各拍一张。程序把手臂三维模型的轮廓和照片里的手臂对齐，由此算出相机在哪、镜头参数、关节差几度。然后合上夹爪，在没有东西的地方轻碰桌面六下，量出桌面高度。
+
+**摆桌面：** 绿色桌垫铺满。底座周围 35 cm 内不能有高过 4 cm 的东西；扁的东西可以留着，但别放在折叠着的夹爪正前方。画面里不要有手和袖子。机械臂本身不能是绿色的。
+
+站到电源开关旁边，然后运行：
+
+```bash
+uv run python -m gso101.service run --real --motion     # 终端一，一直开着
+```
+
+```bash
+uv run python tools/self_calibrate.py                   # 终端二，约 4 分钟
+```
+
+**怎样算过：** 最后出现 `passed, saved into the calibration file`，并且 `runs/<时间>_self_calibration/outline.jpg` 里的红线贴着手臂的边。它信不过自己的结果时会说明原因，什么都不保存。接着做第 7 步；只跑任务一就直接到第 8 步。
+
+**以后相机或底座被碰过**，再运行同一条命令。关节没变，所以它只重新找相机（约 2 分钟，不碰桌面），腕部相机的标定继续有效。要不要重标，可以先问它，机械臂不会动：
+
+```bash
+uv run python tools/self_calibrate.py --check
+```
+
+修过机械臂、换了桌子，加 `--all`；重新做过 `lerobot-calibrate` 的话，它自己会发现。开了[伸得更远](#伸得更远可选)的话，每次自己标定之后都要重做那里的 `calibrate.py far`：远处的修正是照旧画面量的。
+
+| 目前验证过的 | 手指差多少 |
+|---|---|
+| 仿真，36 套随机的相机、镜头和关节误差 | 平均 0.4 mm，最差的位置 1.1 |
+| 同上，相机又被撞歪之后 | 平均 0.5 mm，最差的位置 1.5；`--check` 36 次撞歪发现了 36 次 |
+| 用真机跑别的任务时拍的 10 张照片，和手臂 8 次放下方块的位置比 | 平均 2.4 到 2.8 mm，最差的位置 4.4（标定纸加方块是 2.7 和 6.0） |
+
+仿真里把相机撞歪 4 到 6 cm，让机械臂自己重新找到它，三个任务照常完成：24 次成 24 次、48 次成 47 次（有一次看不清哪个槽是空的，停下来问人）、24 次成 24 次。伸得越远越不准：离转轴 41 cm 处，仿真里差 2 到 6 mm。没有机械臂也能试：`uv run python -m sim.self_cal 4`。
 
 ### 5. 标定头顶相机
 
@@ -540,10 +579,10 @@ uv run python tools/trials.py judge results/<文件夹> yes       # 或 no，可
 |---|---|---|
 | 串口、相机设备、校准文件、相机位置 | `config/rig.local.yaml` | **要填** |
 | 物体尺寸 | `config/tasks/*.yaml` | **要量**，然后设 `measured: true` |
-| 头顶相机镜头和位置 | `tools/guide.py` | **要标定**（拍 3 张） |
+| 头顶相机镜头和位置 | `tools/guide.py`，或 `tools/self_calibrate.py` | **要标定**（拍 3 张），或让机械臂自己来 |
 | 底座位置 | `tools/find_base.py` | 自动 |
 | 折叠休息位（`arm.rest_deg`） | `config/rig.yaml` | 用 `tools/preflight.py` 检查；不合适就在 `rig.local.yaml` 里改 |
-| 关节零位、桌面高度 | `tools/calibrate.py arm` | **要标定**（手臂会动） |
+| 关节零位、桌面高度 | `tools/calibrate.py arm`，或 `tools/self_calibrate.py` | **要标定**（手臂会动） |
 | 腕部相机镜头和位置 | `tools/calibrate_wrist.py` | **要标定**（手臂会动） |
 | 腕部相机看桌面的位置（任务三，任务二也用） | `tools/check_wrist.py --save` | **要标定**（手臂会动） |
 | 手臂在照片里挡住的区域（`arm_shadow_mm`、`aside_shadow_mm`） | `config/rig.yaml` | 用 `calibrate.py check` 核对；相机位置不同就改 |
@@ -557,7 +596,7 @@ uv run python tools/trials.py judge results/<文件夹> yes       # 或 no，可
 - 手臂会自己动。电源开关放在手边，看着它。`python -m gso101.service hold` 只是让它停在原处，不能代替断电。
 - 上力之前程序会检查端口、有没有别的程序占用、校准文件和舵机寄存器是否一致、舵机参数、温度，以及每个关节的读数是否在校准范围内。有一项不对就不写任何东西，直接停止。上力前还会把发下去的初始目标读回来核对。
 - 手臂由常驻服务托着：任务程序崩了，手臂停在原位，不会掉下来。
-- 相机、底座或桌垫被碰过，就重新标定（第 5、6 步）。`tools/calibrate.py check` 能看出画面还对不对得上。
+- 相机、底座或桌垫被碰过，就重新标定（第 5、6 步，或 `tools/self_calibrate.py`）。`tools/calibrate.py check` 能看出画面还对不对得上，`tools/self_calibrate.py --check` 会直接告诉你。
 
 ## 出问题时
 
@@ -579,7 +618,8 @@ uv run python tools/trials.py judge results/<文件夹> yes       # 或 no，可
 | `calibrate.py arm` 最后显示 `error too large`（平均超过 3 mm 或最大超过 6 mm） | 桌上只留方块，核对 `cube_plate.yaml` 的尺寸，重做。 |
 | 找不到物体或说 unclear | 用绿色桌垫，避免强反光和暗角；记分试验前 `tools/trials.py next` 会说哪些位置太暗。任务二如果分不出白条在哪个槽，关掉一盏灯让空槽里有阴影（或在白条顶上贴一小块蓝胶带）。 |
 | 方块明明在画面里，却报 `nothing of the right size on the table`（或 `no blob of the right colour and size`） | 反光把方块顶面照白了。挪开、调暗或挡住灯，或把方块挪出亮斑。机械臂校准时要改灯光本身：方块会被放到左右两边。 |
-| 以前能用，现在抓空（`after closing the finger gap is only 3 mm, cube was missed`） | 多半是相机、底座或桌垫动过了。运行 `tools/calibrate.py check`：蓝线不再穿过底座的话，把它挪回原处，或先停掉服务（第 9 步），重做第 5、6 步。 |
+| 以前能用，现在抓空（`after closing the finger gap is only 3 mm, cube was missed`） | 多半是相机、底座或桌垫动过了。运行 `tools/calibrate.py check`：蓝线不再穿过底座的话，把它挪回原处，或先停掉服务（第 9 步），重做第 5、6 步。也可以让机械臂自己重新找相机：`tools/self_calibrate.py`。 |
+| `self_calibrate.py` 说 `the outline of the arm does not fit the pictures` | 看它的运行文件夹里的 `outline.jpg`。桌垫要是绿色的，整条手臂下面都要铺到；手臂不能是绿色的，也不能被东西挡住。改好再试，或者手动做第 5、6 步。 |
 | `calibrate_wrist.py`：只有 N 张照片看到了纸 | 纸要放在正前方，手悬到上方时腕部相机看得见。 |
 | 抓取总偏向一边，或反复说 “the post is not in the ring” | 腕部相机看桌面的位置没标定过，或相机被碰歪、被线拽歪了：运行 `tools/check_wrist.py --save`（用任务三的柱子和环），或重新运行 `tools/calibrate_wrist.py`。 |
 | 夹指一合环就飞出去，或报 `the fingers closed to 3 mm apart, did not catch` | 照片、手臂、腕部相机之间差了几毫米，而夹指两侧只有 8 mm 余量。先运行 `tools/check_wrist.py --save`，再运行 `run.py --task ring_stack --practice aim`。 |
@@ -597,6 +637,7 @@ uv run python tools/trials.py judge results/<文件夹> yes       # 或 no，可
 | `gso101/brain.py` | Gemini 和规则版决策 |
 | `gso101/skills.py`、`motion.py`、`kinematics.py`、`safety.py` | 抓放、执行器、路径检查 |
 | `gso101/camera_cal.py`、`table.py`、`vision.py`、`arm_cal.py`、`far_cal.py`、`hand_eye.py`、`wrist*.py` | 标定和找东西 |
+| `gso101/outline.py`、`self_cal.py` | 机械臂自己标定 |
 | `gso101/swap*.py`、`slot*.py`、`drag.py` | 任务二 |
 | `gso101/fetch.py`、`reach.py` | 把远处的东西弄近；东西能放在哪 |
 | `gso101/rings.py`、`stack*.py`、`unstack.py`、`upright.py`、`cycles.py`、`seek.py`、`aim.py`、`checks.py` | 任务三 |

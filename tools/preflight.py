@@ -51,7 +51,7 @@ def next_step(task: str, have: dict) -> str:
              (have["top"], "README step 3: the overhead camera's path"),
              (task not in WRIST or have["wrist"], "README step 3: the wrist camera's path (this task needs it)"),
              (have["measured"].get(task, True), f"README step 4: measure your objects, then set measured: true in config/tasks/{task}.yaml"),
-             (have["overhead"], "README step 5: calibrate the overhead camera (tools/guide.py, then tools/find_base.py)"),
+             (have["overhead"], "README step 5: calibrate the overhead camera (tools/guide.py, then tools/find_base.py), or let the arm do steps 5 and 6 itself (tools/self_calibrate.py; it moves)"),
              (have["arm"], "README step 6: calibrate the arm (it moves)"),
              (task not in WRIST or have["eye"], "README step 7: calibrate the wrist camera (it moves)"),
              (task != "ring_stack" or have["desk"], "README step 8, task 3: tools/check_wrist.py --save with the post and rings on the desk (it moves)"),
@@ -142,7 +142,7 @@ def main():
         report(have["arm"] or None, "overhead camera and arm calibration",
                f"{r['camera']['meta'].get('time', '?')}, {r['report'].get('correction', 'arm not calibrated yet (tools/calibrate.py arm)')}")
     else:
-        report(None, "overhead camera and arm calibration", "not done yet (tools/guide.py)")
+        report(None, "overhead camera and arm calibration", "not done yet (tools/guide.py, or tools/self_calibrate.py)")
     if rig["workspace"].get("far_mm"):
         far = r and r["report"].get("far")
         report(True if far else None, f"reach out to {rig['workspace']['far_mm']:.0f} mm", f"calibrated, {(far['after_mm'] if far['corrected'] else far['before_mm'])[0]} mm off on average" if far

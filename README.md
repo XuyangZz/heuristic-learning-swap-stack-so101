@@ -1,4 +1,7 @@
-# gemini-so101
+# heuristic-learning-swap-stack-so101
+
+Slot swapping, ring stacking and pick-and-place on an SO-101 arm, done by **heuristic learning**: coding agents write
+the code and repair it from feedback.
 
 Tell an SO-101 arm what to do. **Gemini Robotics-ER looks at the picture and decides; local code measures, moves and
 keeps it safe.** No training data and no policy to train.
@@ -52,7 +55,8 @@ Known gaps:
   the rings, though: on the authors' arm it left the slot box of task 2 off by 4 to 6 mm. Task 2 makes up for that with a look
   of the wrist camera before gripping, so calibrate that camera; if it has none or was knocked, it tries a little to each side.
 - **Tall things in the overhead photo.** Sheets lying flat cannot pin down the lens centre; it came out 31 px off, and a
-  correct stack on the post is read as "wrong order" (both evenings).
+  correct stack on the post is read as "wrong order" (both evenings). A camera calibrated by the arm itself
+  (`tools/self_calibrate.py`) gets it right in 39 of the 46 photos we have of such a stack, the sheets' calibration in none.
 - Task 2 often says the wrist camera cannot see the box clearly (3 of 4 swaps, later 3 of 10); it then goes by where the hand
   felt the slot when it pulled the bar out, and that worked every time.
 - Gemini can misread a photo (once it took the post with the flat ring for empty); the program then asks for a person.
@@ -60,6 +64,8 @@ Known gaps:
 - **Reaching past about 28 cm** (the hand leaning, [below](#reaching-farther-optional)) is off by default. The arm
   itself was stretched to 43 cm on the authors' desk, but everything done out there (calibrating, picking, fetching the
   slot box, the post and the rings) has only run in simulation. The same goes for the slot box turned by any angle.
+- **`tools/self_calibrate.py` has not moved a real arm yet.** It is checked in simulation and on pictures from earlier
+  runs of the authors' arm (numbers under [Steps 5 and 6 in one go](#steps-5-and-6-in-one-go-the-arm-calibrates-itself)).
 
 ## Let your coding agent guide you
 
@@ -86,8 +92,8 @@ You need [uv](https://docs.astral.sh/uv/). On Linux the simulator renders with E
 real arm needs Linux.
 
 ```bash
-git clone <the URL of this repository> gemini-so101
-cd gemini-so101
+git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git
+cd heuristic-learning-swap-stack-so101
 uv sync
 uv run python -m sim.watch          # then open http://localhost:8765
 ```
@@ -163,7 +169,7 @@ The default model is `gemini-robotics-er-2-preview`; set `GEMINI_MODEL` in `.env
 | **Overhead camera** | A USB webcam giving 1280×720 MJPG at 30 fps, about 55 cm above the desk and 30 cm in front of the base, looking straight down (tilted less than 15°). Height and place decide where things may stand, [see below](#what-decides-where-things-may-stand). |
 | **Wrist camera** | The same kind of webcam fixed to the gripper, looking towards the fingertips (the SO-ARM100 project has printable mounts). Needed for tasks 2, 3 and `anything`. |
 | **Green mat** | A plain, matte **green** mat under the whole work area. Finding the objects relies on it. |
-| **Calibration sheet** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf), printed on A4, landscape, at 100 % scale. Check its 100 mm line with a ruler. |
+| **Calibration sheet** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf), printed on A4, landscape, at 100 % scale. Check its 100 mm line with a ruler. If the arm [calibrates itself](#steps-5-and-6-in-one-go-the-arm-calibrates-itself), task 1 needs no sheet; the wrist camera of tasks 2 and 3 still needs it once (step 7). |
 | **Objects** | Task 1: a cube of about 3 cm (any colour except green) and a white paper plate about 14 cm across. Tasks 2 and 3: white 3D-printed parts, see below. |
 | **Computer** | Linux, with USB ports for the arm and both cameras. Also `ffmpeg` (every run is recorded), `v4l-utils` and `psmisc` (checks). |
 | **Power switch** | Something in reach that cuts the arm's power **at once**. |
@@ -185,7 +191,7 @@ Print them at 100 %. Each ring must slide freely over the post: many printers ma
 
 Things may stand where three areas overlap: where the arm gets to, where the overhead camera sees them **whole**, and
 where the desk is free. All three depend on how a rig is built, so yours will differ from the authors'. Once your camera is
-calibrated (step 5), this draws the area on a picture of your own desk and says what limits it (nothing moves):
+calibrated (step 5, or by the arm itself), this draws the area on a picture of your own desk and says what limits it (nothing moves):
 
 ```bash
 uv run python tools/range.py
@@ -235,7 +241,7 @@ sudo apt install ffmpeg v4l-utils psmisc
 ```
 
 ```bash
-git clone <the URL of this repository> gemini-so101 && cd gemini-so101 && uv sync
+git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git && cd heuristic-learning-swap-stack-so101 && uv sync
 ```
 
 The offline tests run entirely in simulation (optional). Each process grows to 3–4 GB, so use a smaller `-n`, or run
@@ -288,7 +294,8 @@ ls -l /dev/v4l/by-id/ /dev/v4l/by-path/    # the cameras (take the ...-video-ind
 - `cameras.top.rough`: where you mounted the overhead camera, measured with a tape. `above_mm` is forward (distance in
   front of the base's front edge **plus 65**), left of the base's centre line, and height above the desk. `turn_deg` is 0
   if the arm appears at the bottom of the picture, 90 if on the left, -90 if on the right. **Measure the height to about
-  1 cm**: it gives the calibration the focal length.
+  1 cm**: it gives the calibration the focal length. (Only step 5 with the sheet uses these numbers; an arm that calibrates
+  itself needs none.)
 
 With the arm folded in its rest pose (it must stand like that by itself with the power off) and the power on, run the
 read-only checks. If your arm does not rest in the same pose as the authors', they tell you to change `arm.rest_deg`:
@@ -304,6 +311,54 @@ At the end it names the next step still missing; add `--task ring_stack` (or ano
 Open `config/tasks/cube_plate.yaml` (and `slot_swap.yaml`, `ring_stack.yaml` for tasks 2 and 3), enter **your**
 sizes, then set `measured: true`. Until then the real arm refuses to run that task.
 [docs/ring_sizes.svg](docs/ring_sizes.svg) shows which 11 sizes task 3 needs.
+
+### Steps 5 and 6 in one go: the arm calibrates itself
+
+The arm can be its own calibration board: no sheet, no cube, no tape measure. New and **not yet run on a moving arm**, see
+below; the way by hand, steps 5 and 6, is the proven one.
+
+**What it does.** The arm poses a dozen times, high above the desk, while the overhead camera watches. The program lays the
+outline of the arm's 3D model over the arm in the pictures, which tells where the camera is, what lens it has and how far
+off the joints are. Then the closed fingers touch the desk lightly in six places where nothing lies, for its height.
+
+**Lay out the desk.** Green mat under everything. Nothing taller than 4 cm within 35 cm of the base; flat things may stay,
+except straight in front of the folded gripper. No hands or sleeves in the picture. The arm must not be green.
+
+Stand by the power switch, then:
+
+```bash
+uv run python -m gso101.service run --real --motion     # terminal 1, keep it running
+```
+
+```bash
+uv run python tools/self_calibrate.py                   # terminal 2, about 4 minutes
+```
+
+**It worked if** the last lines say `passed, saved into the calibration file`, and in `runs/<time>_self_calibration/outline.jpg`
+the red line runs along the edges of the arm. If it does not trust its own answer it says why and saves nothing. Go on
+with step 7, or with step 8 for task 1.
+
+**Later, after the camera or the base was bumped**, run the same command. The joints have not changed, so it only looks for
+the camera (about 2 minutes, nothing is touched), and the calibration of the wrist camera stays valid. This tells whether it is
+necessary; the arm does not move:
+
+```bash
+uv run python tools/self_calibrate.py --check
+```
+
+Use `--all` after repairs to the arm or on another desk; after a new `lerobot-calibrate` it notices by itself. With
+[reaching farther](#reaching-farther-optional) switched on, run `calibrate.py far` again after every self-calibration: what
+was corrected out there was measured with the old picture.
+
+| Checked so far | Fingers off by |
+|---|---|
+| Simulation, 36 rigs with random cameras, lenses and joint errors | 0.4 mm on average, 1.1 at the worst place |
+| The same, after somebody knocked the camera | 0.5 mm on average, 1.5 at the worst place; `--check` noticed 36 of 36 knocks |
+| Ten pictures from a real run of another task, against 8 places where the arm had put the cube | 2.4 to 2.8 mm on average, 4.4 at the worst place (sheet and cube: 2.7 and 6.0) |
+
+In simulation all three tasks then run as before, with the camera knocked 4 to 6 cm and found again by the arm: 24 of 24, 47 of
+48 (once the program could not tell which slot was empty and asked) and 24 of 24. Farther out it gets worse: 41 cm from the
+axis, 2 to 6 mm in simulation. You can try it without an arm: `uv run python -m sim.self_cal 4`.
 
 ### 5. Calibrate the overhead camera
 
@@ -663,10 +718,10 @@ How the code got here: [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 |---|---|---|
 | Serial port, camera devices, calibration file, camera position | `config/rig.local.yaml` | **fill in** |
 | Object sizes | `config/tasks/*.yaml` | **measure**, then `measured: true` |
-| Overhead camera lens and position | `tools/guide.py` | **calibrate** (3 photos) |
+| Overhead camera lens and position | `tools/guide.py`, or `tools/self_calibrate.py` | **calibrate** (3 photos), or let the arm do it |
 | Base position | `tools/find_base.py` | automatic |
 | Folded rest pose (`arm.rest_deg`) | `config/rig.yaml` | check with `tools/preflight.py`; change in `rig.local.yaml` |
-| Joint zeros, table height | `tools/calibrate.py arm` | **calibrate** (the arm moves) |
+| Joint zeros, table height | `tools/calibrate.py arm`, or `tools/self_calibrate.py` | **calibrate** (the arm moves) |
 | Wrist camera lens and position | `tools/calibrate_wrist.py` | **calibrate** (the arm moves) |
 | Wrist camera's view of the desk (task 3, also used by task 2) | `tools/check_wrist.py --save` | **calibrate** (the arm moves) |
 | Areas the arm hides in photos (`arm_shadow_mm`, `aside_shadow_mm`) | `config/rig.yaml` | check with `calibrate.py check`; change if your camera sits elsewhere |
@@ -683,8 +738,8 @@ How the code got here: [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
   servo registers, the servo settings, the temperatures and that every joint reads within its calibrated range. If
   anything is off it writes nothing and stops. It also reads the starting goal back before switching the torque on.
 - A background service holds the arm: if a task program crashes, the arm stays where it is instead of dropping.
-- After bumping the camera, the base or the mat, calibrate again (steps 5 and 6). `tools/calibrate.py check` shows
-  whether the picture still lines up.
+- After bumping the camera, the base or the mat, calibrate again (steps 5 and 6, or `tools/self_calibrate.py`).
+  `tools/calibrate.py check` shows whether the picture still lines up, `tools/self_calibrate.py --check` says so.
 
 ## Troubleshooting
 
@@ -706,7 +761,8 @@ How the code got here: [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 | `calibrate.py arm` ends with `error too large` (mean above 3 mm or worst above 6 mm) | Keep only the cube on the desk, check the sizes in `cube_plate.yaml`, and run it again. |
 | Objects are not found, or "unclear" | Use the green mat, avoid strong glare and dark corners; before scored trials `tools/trials.py next` says which spots are too dark. If task 2 cannot tell which slot the bar is in, switch off a light so the empty slot shows a shadow (or stick blue tape on top of the bar). |
 | `nothing of the right size on the table` (or `no blob of the right colour and size`), though the cube is in view | Glare is washing out its top face. Move, dim or shade the light, or move the cube off the bright patch. During the arm calibration fix the light itself: the arm puts the cube down on both sides. |
-| Grasps miss on a rig that worked before (`after closing the finger gap is only 3 mm, cube was missed`) | The camera, the base or the mat has probably moved. Run `tools/calibrate.py check`: if the blue line no longer runs through the base, move it back, or shut down the service (step 9) and do steps 5 and 6 again. |
+| Grasps miss on a rig that worked before (`after closing the finger gap is only 3 mm, cube was missed`) | The camera, the base or the mat has probably moved. Run `tools/calibrate.py check`: if the blue line no longer runs through the base, move it back, or shut down the service (step 9) and do steps 5 and 6 again. Or let the arm find the camera again: `tools/self_calibrate.py`. |
+| `self_calibrate.py`: `the outline of the arm does not fit the pictures` | Look at `outline.jpg` in its run folder. The mat must be green and reach under the whole arm, the arm must not be green, and nothing may cover it. Then try again, or go by hand (steps 5 and 6). |
 | `calibrate_wrist.py`: only N pictures showed the sheet | The sheet must be straight ahead and visible to the wrist camera when the hand is above it. |
 | Grasps always off to one side, or "the post is not in the ring" again and again | The wrist camera's view of the desk was never calibrated, or the camera was bumped or pulled by its cable: run `tools/check_wrist.py --save` (uses task 3's post and rings), or `tools/calibrate_wrist.py` again. |
 | A ring pops out as the fingers close, or `the fingers closed to 3 mm apart, did not catch` | Photo, arm and wrist camera disagree by a few mm, and the fingers have only 8 mm to spare. Run `tools/check_wrist.py --save`, then `run.py --task ring_stack --practice aim`. |
@@ -724,6 +780,7 @@ How the code got here: [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 | `gso101/brain.py` | Gemini and the rule-based decider |
 | `gso101/skills.py`, `motion.py`, `kinematics.py`, `safety.py` | pick and place, the executor, path checks |
 | `gso101/camera_cal.py`, `table.py`, `vision.py`, `arm_cal.py`, `far_cal.py`, `hand_eye.py`, `wrist*.py` | calibration and finding things |
+| `gso101/outline.py`, `self_cal.py` | the arm calibrates itself |
 | `gso101/swap*.py`, `slot*.py`, `drag.py` | task 2 |
 | `gso101/fetch.py`, `reach.py` | bringing far things nearer; where things may stand |
 | `gso101/rings.py`, `stack*.py`, `unstack.py`, `upright.py`, `cycles.py`, `seek.py`, `aim.py`, `checks.py` | task 3 |

@@ -174,7 +174,7 @@ def main():
             raise SystemExit("the arm service is read-only, it cannot run tasks")
         path = table_path(rig, info["real"])
         if not path.exists():
-            raise SystemExit("not calibrated yet, run tools/guide.py first")
+            raise SystemExit("not calibrated yet: run tools/self_calibrate.py, or tools/guide.py (README steps 5 and 6)")
         table = Table.load(path)
         if "correction" not in table.report:
             raise SystemExit("only the camera is calibrated, not the arm yet. Run tools/calibrate.py arm first")

@@ -59,7 +59,7 @@ def main():
     rig = load_rig()
     path = table_path(rig, True)
     if not path.exists():
-        raise SystemExit("the overhead camera is not calibrated yet: tools/guide.py (README step 5)")
+        raise SystemExit("the overhead camera is not calibrated yet: tools/self_calibrate.py, or tools/guide.py (README steps 5 and 6)")
     cam = Table.load(path).camera
     try:
         turns = joint_limits(load_calibration(setting(rig, "follower.calibration")), rig["arm"]["plan_margin_deg"])[0]

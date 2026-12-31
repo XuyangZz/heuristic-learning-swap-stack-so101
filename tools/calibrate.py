@@ -86,7 +86,7 @@ def check(rig):
     try:
         path = table_path(rig, frames.real)
         if not path.exists():
-            raise SystemExit("not calibrated yet, run tools/guide.py first")
+            raise SystemExit("not calibrated yet: run tools/self_calibrate.py, or tools/guide.py (README steps 5 and 6)")
         table, img = Table.load(path), frames.get()
     finally:
         frames.close()
