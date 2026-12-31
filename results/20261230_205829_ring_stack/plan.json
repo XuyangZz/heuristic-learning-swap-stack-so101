@@ -1,0 +1,153 @@
+{
+ "task": "ring_stack",
+ "n": 10,
+ "seed": 588380,
+ "created": "2026-12-30T20:58:28",
+ "commit": "a2cbbbd118fca1436ca6160b2c678b0bce869c58",
+ "criterion": "Both rings are on the post, the flat one below the tall one, both fully down, the post standing; nobody touches anything after the start.",
+ "decisions": "fixed rules, no neural network",
+ "drawn_for": "simulation",
+ "calibration": null,
+ "layouts": [
+  {
+   "peg": [
+    218.7,
+    -68.5
+   ],
+   "flat": [
+    280.8,
+    35.4
+   ],
+   "tall": [
+    232.8,
+    -139.5
+   ]
+  },
+  {
+   "peg": [
+    232.2,
+    -95.8
+   ],
+   "flat": [
+    256.1,
+    65.4
+   ],
+   "tall": [
+    251.5,
+    -18.5
+   ]
+  },
+  {
+   "peg": [
+    195.3,
+    63.3
+   ],
+   "flat": [
+    208.0,
+    -187.3
+   ],
+   "tall": [
+    196.8,
+    175.1
+   ]
+  },
+  {
+   "peg": [
+    254.0,
+    -68.1
+   ],
+   "flat": [
+    163.7,
+    -120.4
+   ],
+   "tall": [
+    209.9,
+    131.7
+   ]
+  },
+  {
+   "peg": [
+    197.7,
+    -77.6
+   ],
+   "flat": [
+    216.4,
+    181.1
+   ],
+   "tall": [
+    231.0,
+    71.8
+   ]
+  },
+  {
+   "peg": [
+    182.5,
+    -118.3
+   ],
+   "flat": [
+    292.8,
+    33.8
+   ],
+   "tall": [
+    226.0,
+    68.1
+   ]
+  },
+  {
+   "peg": [
+    243.0,
+    -96.2
+   ],
+   "flat": [
+    205.4,
+    -160.6
+   ],
+   "tall": [
+    246.2,
+    -18.3
+   ]
+  },
+  {
+   "peg": [
+    192.6,
+    128.4
+   ],
+   "flat": [
+    262.9,
+    -55.7
+   ],
+   "tall": [
+    251.4,
+    46.4
+   ]
+  },
+  {
+   "peg": [
+    263.5,
+    -17.7
+   ],
+   "flat": [
+    211.7,
+    171.1
+   ],
+   "tall": [
+    203.8,
+    88.5
+   ]
+  },
+  {
+   "peg": [
+    256.9,
+    -2.2
+   ],
+   "flat": [
+    213.7,
+    118.1
+   ],
+   "tall": [
+    268.4,
+    -67.6
+   ]
+  }
+ ]
+}
