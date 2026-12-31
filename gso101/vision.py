@@ -232,19 +232,22 @@ class Scene:
         ring = np.vstack([a + (b - a) * np.linspace(0, 1, 12, endpoint=False)[:, None] for a, b in zip(xy, np.roll(xy, -1, 0))])
         return np.round(self.cam.project(np.c_[ring, np.zeros(len(ring))])).astype(np.int32)
 
-    def _pieces(self, colour: str, smallest: float, largest: float, longest: float) -> list[np.ndarray]:
-        """Candidate blobs of plausible size. smallest and largest are areas, longest the largest extent, all in pixels.
+    def _pieces(self, colour: str, smallest: float, most) -> list[np.ndarray]:
+        """Candidate blobs of plausible size. smallest is an area (px); most(u, v) says for a place in the picture how large
+        an area and how large an extent it may have there.
 
         With colour "any" the picture is cut at many levels from faint to strong and every blob of plausible size
         counts: blurred edges, glare or a thing merged with the plate it stands on, some level will cut it out alone.
         Cutting too low takes the halo at the edge and makes the outline too big, so only cuts halfway between the
         thing and its surroundings count. Nearly identical blobs are kept once.
         """
+        left = top = 0
         if colour != "any":
             window, masks = np.s_[:, :], [(None, self.masks[colour])]
         else:
             ys, xs = np.nonzero(self.visible)
-            window = np.s_[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            left, top = xs.min(), ys.min()
+            window = np.s_[top:ys.max() + 1, left:xs.max() + 1]
             seen, unlike = self.visible[window], self.unlike[window]
             masks = ((cut, _clean(unlike > cut) & seen) for cut in CUTS)
         out = []
@@ -252,7 +255,10 @@ class Scene:
             n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
             for i in range(1, n):
                 x, y, w, h, area = stats[i]
-                if not smallest < area < largest or colour == "any" and (max(w, h) > longest or area < 0.4 * w * h):
+                if area <= smallest or colour == "any" and area < 0.4 * w * h:
+                    continue
+                largest, longest = most(left + x + w / 2, top + y + h / 2)
+                if area >= largest or colour == "any" and max(w, h) > longest:
                     continue
                 at = np.s_[y:y + h, x:x + w]
                 piece = labels[at] == i
@@ -286,10 +292,15 @@ class Scene:
         dim_sides = any_colour and shape["type"] == "box"
         pts = outline_points(shape)
         centre = self.cam.to_table([[self.cam.size[0] / 2, self.cam.size[1] / 2]])[0]
-        outline = _silhouette(self.cam, pts, *centre, 0.0)
-        expect, longest = cv2.contourArea(outline), 1.35 * np.linalg.norm(np.ptp(outline, axis=0))
+        expect = cv2.contourArea(_silhouette(self.cam, pts, *centre, 0.0))
+
+        def most(u, v):
+            """Towards the edge of the picture the camera sees its sides too: the 29 mm cube is 76 px long there instead of 56."""
+            there = _silhouette(self.cam, pts, *self.cam.to_table([[u, v]])[0], 0.0)
+            return 2.2 * cv2.contourArea(there), 1.35 * np.linalg.norm(np.ptp(there, axis=0))
+
         blobs = []
-        for blob in self._pieces(spec["colour"], 0.45 * spec.get("min_visible", 0.9) * expect, 2.2 * expect, longest):
+        for blob in self._pieces(spec["colour"], 0.45 * spec.get("min_visible", 0.9) * expect, most):
             ys, xs = np.nonzero(blob)
             if near_px is not None and np.hypot(xs - near_px[0], ys - near_px[1]).min() > max_px:
                 continue

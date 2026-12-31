@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from gso101.config import ROOT
+from gso101.kinematics import PAN_AXIS_X
 from gso101.table import Table
 from gso101.vision import Scene, _silhouette, newly_on, outline_points
 from sim.history import camera
@@ -124,4 +125,19 @@ def test_calibration_and_localisation_end_to_end(rig, task):
         assert abs((f.yaw_deg - yaw + 45) % 90 - 45) < 4
     back = cam.to_table(cam.project([[250, 90, 0], [180, -100, 0]]))
     assert np.allclose(back, [[250, 90], [180, -100]], atol=0.05)
+    w.close()
+
+
+def test_far_out_to_the_side_the_cube_looks_bigger(rig, task):
+    """There the camera sees its sides as well. With one size limit for the whole picture, that of its middle, the cube was
+    thrown out as too big: with this camera at 57 of 144 places and turns, and that stopped the far calibration half way."""
+    w = SimWorld(cube=(250, 80, 20), plate=(560, -250), cam=(319.7, -25.6, 582.8, -2.1, 1.4, -0.6), f=694.9, aspect=1.0016,
+                 centre=(616.3, 364.1), dist=(0.125, -0.018, 0, 0))
+    far = {**rig, "workspace": {**rig["workspace"], "far_mm": 420.0}}
+    for r, bearing, yaw in ((376, -70, 30), (376, -70, 60), (408, -62, 45), (408, 70, 45), (320, 70, 45)):
+        x, y = PAN_AXIS_X + r * np.cos(np.radians(bearing)), r * np.sin(np.radians(bearing))
+        w.set_cube(x, y, yaw)
+        s = Scene(w.frame()[0], camera_of(w), far)
+        f = s.find("cube", task["objects"]["cube"])
+        assert f and np.hypot(f.xy_mm[0] - x, f.xy_mm[1] - y) < 1.5, (r, bearing, yaw, s.notes)
     w.close()
