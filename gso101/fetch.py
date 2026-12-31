@@ -104,14 +104,24 @@ class Tow:
         low = self.solve(xy, height, lean, local)
         return robot._raised(low, gap), [low]
 
-    def line(self, q, stops, height, lean, local) -> list:
-        """Through stops (distance, bearing), swinging round the axis, at one height with one lean, the closing direction straight across all the way. The first stop is where q is."""
+    def line(self, q, stops, height, lean, local, halve: int = 0) -> list:
+        """Through stops (distance, bearing), swinging round the axis, at one height with one lean, the closing direction straight across all the way. The first stop is where q is.
+        A step that turns a joint by more than JUMP may be halved halve times: with the arm almost straight the elbow really turns that far for a few mm, while a posture with the elbow bent the other way stays as far off."""
         path = []
         for (r0, b0), (r1, b1) in zip(stops[:-1], stops[1:]):
             n = max(2, int(np.ceil(max(abs(r1 - r0), np.radians(abs(b1 - b0)) * max(r0, r1)) / 5)) + 1)
-            for s in np.linspace(0, 1, n)[1:]:
-                q = self.solve(at(r0 + s * (r1 - r0), b0 + s * (b1 - b0)), height, lean, local, q)
-                path.append(q)
+
+            def step(q, s0, s1, halve):
+                try:
+                    return [self.solve(at(r0 + s1 * (r1 - r0), b0 + s1 * (b1 - b0)), height, lean, local, q)]
+                except Unreachable:
+                    if not halve:
+                        raise
+                half = step(q, s0, (s0 + s1) / 2, halve - 1)
+                return half + step(half[-1], (s0 + s1) / 2, s1, halve - 1)
+            for s0, s1 in zip(np.linspace(0, 1, n)[:-1], np.linspace(0, 1, n)[1:]):
+                path += step(q, s0, s1, halve)
+                q = path[-1]
         return path
 
     @staticmethod
@@ -239,23 +249,23 @@ class Tow:
             try:
                 path, way_in = [self.solve(start[:2], level, lean, held, q)], [here, *stops[1:-1], (min(stops[-1][0] + more, here[0]), stops[-1][1])]
                 try:
-                    path += self.line(path[0], way_in, level, lean, held)
+                    path += self.line(path[0], way_in, level, lean, held, 3)
                 except Unreachable:                                 # at the very end of the reach the posture found for lifting can be a dead end: go on from the one it really is in
-                    path += self.line(q, way_in, level, lean, held)
+                    path += self.line(q, way_in, level, lean, held, 3)
                 path = densify(np.vstack([robot._ref()[None, :5], *path]))
                 robot.env.check(path, robot._gap())
                 break
             except (Unreachable, SafetyError) as exc:
                 path, why = None, exc
-        if path is None:                                            # nothing has moved: just let go
+        if path is None:                                            # just let go. Taking hold may have turned it, so the next photo may show another way
             self.leave(held, wide, way.lean)
-            raise SkillError("path", f"no path for bringing it nearer: {why}")
+            raise SkillError("no_way", f"no path for bringing it nearer: {why}")
         status = self.arm.reach(path[1:], SPEED, FIRM).status              # also with the hand hardly leaning: at 28 cm the base joint is already hard to turn
         still, end = robot._gap() > width - 3.5, robot._ref()[:5].copy()
         self.leave(held, wide, way.lean)
         if not still:
             raise SkillError("dropped", "it slipped out of the fingers on the way")
-        return {"to_mm": np.round(self.kin.point(end, held)[:2], 1).tolist(), "lean_deg": way.lean, "status": status, "jaw_deg": jaw, "turned_deg": float((self.kin.jaw_yaw_deg(end) - jaw + 180.0) % 360.0 - 180.0)}
+        return {"to_mm": np.round(self.kin.point(end, held)[:2], 1).tolist(), "lean_deg": way.lean, "status": status, "turned_deg": float((self.kin.jaw_yaw_deg(end) - jaw + 180.0) % 360.0 - 180.0)}
 
     def leave(self, held, wide: float, lean: float) -> None:
         """Let go and lift straight up."""
@@ -279,8 +289,8 @@ SHIFTS = (0.0, 0.0, 7.0, 7.0, -7.0, -7.0)                # mm farther out: where
 ENDS = 6.0                      # the gap after closing is the bar's length within this many mm: held by its two ends
 ACROSS, INWARDS = 65.0, 250.0   # turned more than this (degrees) from pointing at the arm and farther out than this (mm): the box is turned first. Nearer it only swings round, along its long side, which is safe
 TIPS = (-13.0, 8.0)             # mm: how far the two closed fingertips reach to the right (the moving one) and to the left of the fixed finger's inner face, seen from the arm
-INSIDE, BEFORE, TIP_UP = (12.0, 8.0, 5.0), 8.0, 10.0         # turning it: the tips push at least this far from the middle of the box (first, second, third try), go down this far in front of it,
-                                # and stay this far above the desk, mm: low enough for the box not to tip, high enough not to scrape along the desk far out
+INSIDE, BEFORE, PAST, TIP_UP = (12.0, 8.0, 5.0), 8.0, 5.0, 10.0         # turning it: the tips push at least this far from the middle of the box (first, second, third try), go down this far in front of it,
+                                # at least PAST at the height of its upper edge, and stay TIP_UP above the desk, mm: low enough for the box not to tip, high enough not to scrape along the desk far out
 LEVER, LEFT = 42.0, 30.0        # that end moves about LEVER mm per radian. Stop when about LEFT degrees remain
 VERY_FAR, ENOUGH = 370.0, 50.0  # the push moves the box a cm or two farther out. Beyond VERY_FAR mm stop when about ENOUGH degrees remain, or it ends up out of reach
 HAUL_FROM, HAUL_TO = 355.0, 300.0       # mm: lying crosswise farther out than this, the box is first carried in to there
@@ -367,9 +377,10 @@ class BoxFetch(Tow):
         self.misses += 1
         width = self.take(way, lambda gap: geo.bar[0] if ends(gap) else geo.bar[1] if geo.bar[1] - 3 < gap < geo.bar[1] + 5 else None)
         self.misses = self.swivels = 0
+        lies = self.kin.jaw_yaw_deg(self.robot._ref()[:5]) + (0.0 if width == geo.bar[0] else 90.0)         # heading of the bar once squeezed; from there on it turns with the hand
+        hand.facing = view.yaw_deg + (lies - view.yaw_deg + 90.0) % 180.0 - 90.0
         done = self.tow(way, stops, width)
-        lies = done.pop("jaw_deg") + (0.0 if width == geo.bar[0] else 90.0)                 # heading of the bar once squeezed; from there on it turned with the hand
-        hand.facing = view.yaw_deg + (lies - view.yaw_deg + 90.0) % 180.0 - 90.0 + done.pop("turned_deg")
+        hand.facing += done.pop("turned_deg")
         return {"from_mm": np.round(bar, 1).tolist(), "held_by": "ends" if width == geo.bar[0] else "sides", **done}
 
     def haul(self, view: BoxView) -> dict:
@@ -381,10 +392,17 @@ class BoxFetch(Tow):
         way, stops = self.plan(Handle(box, long, BOX_ROOM, 0.0, geo.box[2], HAUL_UP, hold=HOLD_LOW), [(HAUL_TO, b)], lambda points: min(hand._room(p) for p in points) >= need)
         hand.say(f"the box lies crosswise {r / 10:.0f} cm out, {side_of(b)}: carrying it in to {way.to[0] / 10:.0f} cm first, held by its two ends, the hand leaning {way.lean:.0f} degrees")
         width = self.take(way, lambda gap: long if abs(gap - long) < BOX_FITS else None)
+        lies = self.kin.jaw_yaw_deg(self.robot._ref()[:5])          # the fingers turn it square as they close, and the slots run along its long side
+        hand.facing = view.yaw_deg + (lies - view.yaw_deg + 90.0) % 180.0 - 90.0
         done = self.tow(way, stops, width)
-        lies = done.pop("jaw_deg")                                  # the fingers turn it square as they close, and the slots run along its long side
-        hand.facing = view.yaw_deg + (lies - view.yaw_deg + 90.0) % 180.0 - 90.0 + done.pop("turned_deg")
+        hand.facing += done.pop("turned_deg")
         return {"from_mm": np.round(box, 1).tolist(), "held_by": "box", **done}
+
+    def _over(self, hover, low, local, height: float) -> float:
+        """How much farther out the point between the fingers is when it passes height on the way down from hover to low than at the bottom, mm."""
+        way = np.array([self.kin.point(low + (hover - low) * k, local) for k in np.linspace(0, 1, 25)])
+        out, up = np.hypot(way[:, 0] - at(0.0, 0.0)[0], way[:, 1]), way[:, 2] - float(self.robot.env.surface.z(*way[0, :2]))
+        return float(np.interp(height, up, out) - out[0])
 
     def swivel(self, view: BoxView) -> dict:
         """The box lies crosswise: turn it on the spot until the bar roughly points at the arm. The closed fingertips push one end of its near side outwards, low down. The bar stays in its
@@ -399,22 +417,26 @@ class BoxFetch(Tow):
         far = LEVER * (a - np.radians(left))
         for push in (far, 0.7 * far, 0.45 * far):
             for lean in LEANS:
-                height = TIP_UP + PAD_MM * np.sin(np.radians(lean))
-                stops = [polar(spot(v)) for v in (0.0, BEFORE + push, BEFORE + push - 6.0)]
+                height, start = TIP_UP + PAD_MM * np.sin(np.radians(lean)), 0.0
                 try:
-                    hover, down = self.descent(spot(0.0), height, lean, local, stops[0][1], 0.0)
+                    hover, down = self.descent(spot(start), height, lean, local, polar(spot(start))[1], 0.0)
+                    over = self._over(hover, down[-1], local, geo.box[2] + 1.0)
+                    if over > BEFORE - PAST:                        # leaning, the tips come down on an arc, from farther out: they must be in front of the box when they pass its upper edge, not only at the bottom
+                        start = BEFORE - PAST - over
+                        hover, down = self.descent(spot(start), height, lean, local, polar(spot(start))[1], 0.0)
+                    stops = [polar(spot(v)) for v in (start, BEFORE + push, BEFORE + push - 6.0)]
                     out = self.line(down[-1], stops[:2], height, lean, local)
                     back = self.line(out[-1], stops[1:], height, lean, local)                 # away from the box again before going up
                     robot.env.check(densify(np.vstack([hover, *down, *out, *back])), 0.0)
                 except (Unreachable, SafetyError):
                     continue
-                way = Way(Handle(spot(0.0), 0.0, 0.0, 0.0, 0.0, 0.0), lean, hover, down, height, stops[1])
+                way = Way(Handle(spot(start), 0.0, 0.0, 0.0, 0.0, 0.0), lean, hover, down, height, stops[1])
                 break
             if way is not None:
                 break
         if way is None:
             raise SkillError("out_of_reach", f"at {r / 10:.0f} cm, {side_of(b)}: the box lies crosswise and the hand does not reach far enough to turn it")
-        if min(hand._room(p) for p in self.points([polar(spot(0.0)), stops[1]])) < 30.0:
+        if min(hand._room(p) for p in self.points(stops[:2])) < 30.0:
             raise SkillError("crowded", "something stands right beside the slot box")
         hand.say(f"the box lies crosswise {r / 10:.0f} cm out, {side_of(b)}: turning it first, by pushing its {'left' if side > 0 else 'right'} end outwards")
         self.swivels += 1
@@ -512,5 +534,5 @@ class PostFetch(Tow):
         width = self.take(way, lambda gap: h.width if h.width - (10 if h.width > 33 else 5) < gap < h.width + 7 else None)            # readings are low when wide open
         self.misses = 0
         done = self.tow(way, stops, width)
-        done.pop("jaw_deg"), done.pop("turned_deg")
+        done.pop("turned_deg")
         return {"what": "post", **done}

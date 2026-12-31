@@ -274,7 +274,7 @@ class StackRunner(Runner):
                 self.say("  it can just be reached where it is, so stacking goes on")
                 self.fetches = FETCHES
                 return "continue"
-            return "continue" if getattr(exc, "code", "") in ("blocked", "missed", "dropped") and not self.robot.holding else "stopped"         # look again and try once more
+            return "continue" if getattr(exc, "code", "") in ("blocked", "missed", "dropped", "no_way") and not self.robot.holding else "stopped"         # look again and try once more
         self._record("fetch", picture, {"far": far, "ok": True, **done})
         return "continue"
 

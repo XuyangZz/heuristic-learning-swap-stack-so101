@@ -237,7 +237,7 @@ class SwapRunner(Runner):
             self.missed += 1
             self._record("drag", picture, {"why": bad, "ok": False, "result": str(exc)})
             self.say(f"  {exc}")
-            return "continue" if getattr(exc, "code", "") in ("blocked", "missed", "dropped") and not self.robot.holding else "stopped"         # look again and try once more
+            return "continue" if getattr(exc, "code", "") in ("blocked", "missed", "dropped", "no_way") and not self.robot.holding else "stopped"         # look again and try once more
         except MotionFault as exc:
             self._record("drag", picture, {"why": bad, "ok": False, "result": f"stopped on a fault: {exc}"})
             self.say(f"  stopped on a fault: {exc}")

@@ -1,9 +1,12 @@
 """Things far out or far to the side (workspace.far_mm set): the slot box of task 2 and the post and rings of task 3 are brought nearer first, then handled as usual."""
+import dataclasses
+
 import numpy as np
 import pytest
 
 from gso101.config import load_yaml
-from gso101.kinematics import grasp_point
+from gso101.fetch import JUMP, Tow
+from gso101.kinematics import Unreachable, grasp_point
 from gso101.rings import look_at_parts
 from gso101.safety import BESIDE, SafetyError, densify
 from gso101.skills import BESIDE_DEG, ROUND_MM, SkillError
@@ -72,6 +75,18 @@ def test_a_box_lying_crosswise_does_not_fall_over(made):
     assert done["held_by"] == "sides" and polar(world.box[:2])[0] < 245 and world.seated_in() == "left" and tipped[0] < 15.0, (done, world.box, tipped)
 
 
+@pytest.mark.parametrize("r, b", [(250, -49), (294, -49), (265, 30)])
+def test_the_fingertips_come_down_in_front_of_a_crosswise_box_not_on_it(made, r, b):
+    """2026-12-31, simulation: leaning, the hand comes down on an arc, up to 9 mm farther out at the height of the box than at the desk. The tips came down on its edge, six times in the same place, and the
+    run ended there. Here the photo is 2 mm off as well."""
+    turn = -89.0 if b < 0 else 89.0
+    world, robot, task = made(swap, box=(*at(r, b), b + turn), bar="left")
+    hand = Keeper(robot, task)
+    view = hand.look()[1]
+    hand.fetch.swivel(dataclasses.replace(view, xy_mm=at(polar(view.xy_mm)[0] + 2.0, polar(view.xy_mm)[1])))
+    assert abs(turned(world.box[:2], world.box[2])) < 60, world.box
+
+
 def test_a_box_lying_crosswise_very_far_out_is_carried_in_before_it_is_turned(made):
     """2026-12-31, simulation: turned on the spot at 40 cm it was pushed to 43-45 cm, out of reach, in 5 of 12 runs. The fingers take the box itself by its two ends and
     carry it just above the desk. Sliding it on the desk instead it reared up by 21-28 degrees: so wide open the fingers hold it by its upper edges only."""
@@ -129,6 +144,37 @@ def test_a_missed_bar_is_tried_elsewhere(made, monkeypatch):
             hand.fetch.bring(view)
     assert tried[0][0] != tried[1][0] and tried[0] == tried[2][:1] + (0.0,) and tried[2][1] > 0, tried
     assert world.seated_in() == "left"
+
+
+def test_a_tow_may_start_with_the_arm_almost_straight(made):
+    """2026-12-31, simulation: the fingers had closed on the bar 30 cm out with the arm almost straight. From there the first 5 mm inwards turn the elbow by 12.2 degrees; more than 12 counted as the elbow
+    bending over to the other side, so there was no way on and the run ended."""
+    world, robot, task = made(swap)
+    tow, held, q = Keeper(robot, task).fetch, grasp_point(8.0), np.array([-40.1, 55.4, -62.3, 91.3, -90.8])
+    start, up = robot.kin.point(q, held), robot.kin.pose(q)[1][:, 2]
+    out = start[:2] - at(0.0, 0.0)
+    lean, stops = -float(np.degrees(np.arcsin(up[:2] @ out / np.hypot(*out)))), [polar(start), (205.0, 36.0)]
+    level = float(start[2] - robot.env.surface.z(*start[:2])) + 2.0
+    with pytest.raises(Unreachable):
+        tow.line(q, stops, level, lean, held)
+    path = np.array([q, *tow.line(q, stops, level, lean, held, 3)])
+    assert np.abs(np.diff(path, axis=0)).max() < JUMP and np.hypot(*(robot.kin.point(path[-1], held)[:2] - at(205.0, 36.0))) < 2.0
+
+
+def test_when_there_is_no_way_on_with_it_in_the_hand_it_looks_again(made, monkeypatch):
+    """Taking hold of the bar may turn the box by 45 degrees. If there is then no way to pull it in, let go and take a new photo, instead of ending the run."""
+    world, robot, task = made(swap, box=(*at(320, 24), 24.0 + 40.0), bar="left")
+    said, tow, tried = [], Tow.tow, []
+
+    def no_way_once(self, way, stops, width):
+        if tried:
+            return tow(self, way, stops, width)
+        tried.append(1)
+        self.leave(grasp_point(width), robot.gripper.pct(way.handle.width + 2 * way.handle.room), way.lean)
+        raise SkillError("no_way", "no path for bringing it nearer: no posture")
+    monkeypatch.setattr(Tow, "tow", no_way_once)
+    run = SwapRunner(robot, LocalSwapBrain(), task, None, None, said.append)
+    assert run.run(10) == "done" and world.seated_in() == "right" and run.missed == 1, said
 
 
 def test_the_box_is_found_wherever_it_stands_whole_in_the_picture(made):
