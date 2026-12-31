@@ -41,21 +41,22 @@ def leaning():
     return trials.planning_robot(sim=True, far_mm=420.0)[0]
 
 
-@pytest.mark.parametrize("name", ["slot_swap", "ring_stack"])
+@pytest.mark.parametrize("name", list(trials.CRITERIA))
 def test_with_the_far_reach_the_layouts_cover_all_of_it(leaning, name):
     """The user, 2026-12-31: ten layouts within 25 cm test only part of what the arm can do; spread them over all of it, near and far, left and right, large and small angles."""
     task = load_yaml(f"config/tasks/{name}.yaml")
     layouts = trials.draw_layouts(name, 10, 3, leaning, task)
     assert layouts == trials.draw_layouts(name, 10, 3, leaning, task) != trials.draw_layouts(name, 10, 4, leaning, task)
     geo = Slots.from_task(load_yaml("config/tasks/slot_swap.yaml"))
-    half, high = (np.hypot(*geo.box[:2]) / 2, geo.box[2] + geo.proud) if name == "slot_swap" else (20.0, 60.0)
-    for thing in ("box",) if name == "slot_swap" else ("peg", "flat", "tall"):
+    things = {"cube_plate": {"cube": (29 / 2 ** 0.5, 29.0), "plate": (70.0, 14.0)}, "slot_swap": {"box": (np.hypot(*geo.box[:2]) / 2, geo.box[2] + geo.proud)},
+              "ring_stack": dict.fromkeys(("peg", "flat", "tall"), (20.0, 55.0))}[name]
+    for thing, (half, high) in things.items():
         spots = np.array([lay[thing] for lay in layouts])
         r, b = np.array([trials.distance(p) for p in spots]).T
         cells = [(k, *trials.at(*c[:2])) for k, piece in enumerate(trials.pieces(trials.places(leaning, half, high), 10)) for c in piece]
         nearest = [cells[int(np.argmin([np.hypot(*(p - c[1:])) for c in cells]))][0] for p in spots]
         assert len(set(nearest)) >= 9, nearest                  # one in each piece; at a border the nearest cell may be the neighbour's
-        assert min(np.hypot(*(p - q)) for i, p in enumerate(spots) for q in spots[:i]) > 70
+        assert min(np.hypot(*(p - q)) for i, p in enumerate(spots) for q in spots[:i]) > (60 if thing == "plate" else 70)
         for side in (1, -1):
             assert (r[b * side > 25] > 320).any() and (r[b * side > 0] < 310).any(), (r, b)
         assert all(anywhere.free(leaning, p + np.array(o) * trials.NEAR_MM, half, high) for p in spots for o in trials.AROUND)
@@ -65,6 +66,10 @@ def test_with_the_far_reach_the_layouts_cover_all_of_it(leaning, name):
         for part in (b > 0, b < 0, r > 315, r < 315):
             assert (np.abs(turn[part]) > 45).any() and (np.abs(turn[part]) < 45).any(), (turn, part)
         assert sorted(lay["bar"] for lay in layouts) == ["left"] * 5 + ["right"] * 5
+    elif name == "cube_plate":
+        turn = np.array([(lay["yaw"] - trials.distance(lay["cube"])[1] + 45) % 90 - 45 for lay in layouts])
+        assert (np.histogram(turn, np.linspace(-45, 45, 11))[0] == 1).all() and all(-45 <= lay["yaw"] <= 45 for lay in layouts), turn
+        assert all(np.hypot(*np.subtract(lay["cube"], lay["plate"])) >= 124.8 for lay in layouts), "room for the open fingers between cube and rim"
     else:
         assert all(np.hypot(*np.subtract(lay[p], lay[q])) > 80 for lay in layouts for p, q in (("peg", "flat"), ("peg", "tall"), ("flat", "tall")))
 
@@ -99,6 +104,39 @@ def test_a_slot_that_cannot_be_told_from_afar_does_not_hold_up_the_trial():
         told.append(seen["bar"])
     assert None in told[:4] and told[4] == "left", told
     assert "stand the bar" in trials.differences("slot_swap", lay, {**seen, "bar": None})[0]
+
+
+@pytest.mark.parametrize("name", list(trials.CRITERIA))
+def test_all_layouts_in_one_picture(leaning, name, tmp_path, monkeypatch):
+    task, grey = load_yaml(f"config/tasks/{name}.yaml"), np.full((720, 1280, 3), 90, np.uint8)
+    for robot in (leaning, trials.planning_robot(sim=True)[0]):
+        layouts = trials.draw_layouts(name, 5, 3, robot, task)
+        drawn = trials.overview(robot, name, task, layouts, grey)
+        assert (grey == 90).all() and drawn.shape == grey.shape
+        for spot in (lay[k] for lay in layouts for k in lay if k not in ("yaw", "bar")):
+            u, v = np.round(robot.cam.project([[*robot.cam.from_robot(spot), 0.0]])[0]).astype(int)
+            here = drawn[max(v - 80, 0):v + 80, max(u - 80, 0):u + 80]
+            assert (here.max(-1) > 200).any() and (here.max(-1) < 40).any(), "an outline there, light with a dark edge"
+    # a plan made on another rig can be looked at without one's own: through the camera it names
+    monkeypatch.setattr(trials, "planning_robot", lambda sim, far_mm=0.0, was=trials.planning_robot: was(True, far_mm) if sim else (_ for _ in ()).throw(FileNotFoundError("no rig here")))
+    plan = {"task": name, "n": 5, "far_mm": 420.0, "drawn_for": "real desk", "layouts": trials.draw_layouts(name, 5, 3, leaning, task),
+            "camera": {k: v for k, v in Table.load(ROOT / "tests" / "data" / "slots" / "table_20261230.json").camera.to_dict().items() if k in ("K", "dist", "R", "t", "size")}}
+    robot, image = trials.desk(plan)
+    assert abs(robot.cam.centre[2] - 557) < 2 and image.shape == (720, 1280, 3)
+    assert trials.draw_all(tmp_path, plan).stat().st_size > 20000
+
+
+def test_plan_draws_its_picture(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(trials, "RESULTS", tmp_path / "results")
+    trials.make_plan(SimpleNamespace(task="cube_plate", n=4, seed=8, sim=True, far=420.0, allow_changes=True))
+    folder = next((tmp_path / "results").iterdir())
+    plan = json.loads((folder / "plan.json").read_text())
+    assert plan["seed"] == 8 and "likewise for the plate" in plan["drawing"] and (folder / "layouts.jpg").exists() and "layouts.jpg" in capsys.readouterr().out
+    trials.show(SimpleNamespace(folder=str(folder), photo=str(folder / "layouts.jpg")))
+    assert capsys.readouterr().out.count(" cm at ") == 8, "cube and plate of four layouts, in words"
+    with pytest.raises(SystemExit, match="not a picture of"):
+        trials.show(SimpleNamespace(folder=str(folder), photo="docs/range.jpg"))
+    assert trials.open_sim("cube_plate", load_yaml("config/tasks/cube_plate.yaml"), plan)[1].env.far == 420.0, "the simulated arm may lean out as well"
 
 
 def test_far_trials_need_the_far_calibration(tmp_path, monkeypatch, leaning):

@@ -640,17 +640,19 @@ What to know:
   were.
 - **Neither the calibration nor the tasks have run that far out on a real arm yet.**
 
-How often it works in simulation. Tasks 2 and 3: layouts spread evenly over all that the arm reaches and the authors' camera
-shows whole (41 cm out, 90° to both sides), weights and friction at random, the photo 2.5 mm off.
+How often it works in simulation, with layouts spread evenly over all that the arm reaches and the camera shows whole (41 cm
+out, up to 90° to both sides). Tasks 2 and 3 with weights and friction at random and the photo 2.5 mm off. "Harder" is closer to a
+real arm: in all three tasks the photo is off and the friction random, and the gripper also tires, the clamped base gives a
+little and the joints are stickier; in tasks 2 and 3 the wrist camera sits a bit askew as well.
 
-| | Done |
-|---|---|
-| Task 1, cube up to 30 / 37 / 41 cm out | 115 of 115 / 76 of 76 / 48 of 49 (run on its own: cube turned any way, plate within 38 cm, photo 2.5 mm off, weights and friction not varied) |
-| Task 2, box turned by any angle | 80 of 80, 24 of them with the box lying crosswise |
-| Task 3, post and both rings | 40 of 40 |
+| | Done | Harder |
+|---|---|---|
+| Task 1, cube turned any way, plate just as far | 40 of 40 | 40 of 40 |
+| Task 2, box turned by any angle | 80 of 80, 24 of them with the box lying crosswise | 40 of 40 |
+| Task 3, post and both rings | 40 of 40 | 35 of 40: mostly the tall ring is lost while it is brought nearer |
 
-In tasks 2 and 3 nothing was called done that was not. In 176 more layouts, drawn freely and run shortly before this version,
-one failed: a box at the very end of the reach. Bringing one thing nearer takes about 25 seconds.
+Nothing was called done that was not. In 176 more layouts of tasks 2 and 3, drawn freely and run shortly before this
+version, one failed: a box at the very end of the reach. Bringing one thing nearer takes about 25 seconds.
 
 ### 9. Shut down
 
@@ -676,13 +678,20 @@ names the exact commit, and writes down every trial, failures included.
 The layouts cover what the arm can do, not only where it is easy. With the farther reach switched on
 ([Reaching farther](#reaching-farther-optional)), the whole area where the arm gets to and the overhead camera sees the thing
 is cut into as many pieces of the same size as there are trials (the colours above), near and far, from left to right. Each
-piece gets one random spot, whether or not the program manages it there. In task 2 the box is also turned by anything from
--90° to 90°, a large and a small angle by turns; in task 3 each ring is spread like the post. Task 1, and every task without
-the farther reach, keeps within 25 cm, half of the layouts on each side of the arm.
+piece gets one random spot, whether or not the program manages it there. In task 1 the cube is also turned by anything from
+-45° to 45° and the plate is spread like the cube; in task 2 the box is turned by anything from -90° to 90°, a large and a
+small angle by turns; in task 3 each ring is spread like the post. Without the farther reach every task keeps within 25 cm, half of
+the layouts on each side of the arm.
+
+The layouts above are the authors'. **Draw your own**: where things may stand depends on your camera and your arm. Say to a
+coding agent (Codex, Claude Code, Cursor or another) in this folder: "Draw test layouts for my desk"; what it has to do is
+written in [.agents/skills/test-layouts/SKILL.md](.agents/skills/test-layouts/SKILL.md). Or do it by hand:
 
 ```bash
-uv run python tools/trials.py plan --task cube_plate --n 10    # also slot_swap, ring_stack
+uv run python tools/trials.py plan --task cube_plate --n 10    # also slot_swap, ring_stack; without an arm add --sim --far 420
 ```
+
+It writes the plan and `layouts.jpg`, all of them in one picture of your desk. Fix the plan in the history before the first trial:
 
 ```bash
 git add results && git commit -m "trial plan: cube_plate"

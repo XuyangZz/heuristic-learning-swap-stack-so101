@@ -1,6 +1,7 @@
 """Scored trials to publish: random starting layouts drawn in advance, a frozen version of the code, every trial kept.
 
   python tools/trials.py plan --task cube_plate --n 10    draw the layouts and fix the criterion (commit the code first)
+  python tools/trials.py show results/<folder>            all layouts in one picture (plan makes one too)
   python tools/trials.py sim results/<folder> --jobs 4    all of them in simulation
   python tools/trials.py next results/<folder>            real arm: a picture of where the next trial's things go
   python tools/trials.py go results/<folder>              check they are there, then run it (the arm moves)
@@ -65,6 +66,7 @@ NEAR_MM, NEAR_DEG = 12.0, 10.0      # how close to the drawn layout the person h
 AROUND = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))         # a layout is kept only if it can be done anywhere that close
 CALLED = {"peg": "post", "flat": "flat ring", "tall": "tall ring"}
 APART = 70.0                        # middles of the post and the rings at least this far apart, mm
+BESIDE = 55.0                       # the middle of the cube at least this far outside the plate's rim, mm: the open fingers come down around it
 SPACED = 0.6                        # two spots drawn for the same thing are at least this far apart, in widths of a piece (see spread)
 MAIN = {"cube_plate": "cube", "slot_swap": "box", "ring_stack": "peg"}          # the side this thing is on is the side of the layout
 
@@ -182,9 +184,9 @@ def spread(rng, n: int, robot: Robot, half: float, high: float) -> np.ndarray:
     return np.array(out)
 
 
-def headings(rng, n: int) -> list[float]:
-    """How far the box is turned from pointing at the arm, for each piece: evenly from -90 to 90 degrees, a large and a small angle by turns, so that both come near and far, left and right."""
-    edges = np.linspace(-90, 90, n + 1)
+def headings(rng, n: int, most: float = 90.0) -> list[float]:
+    """How far the box (or the cube: most 45) is turned from pointing at the arm, for each piece: evenly from -most to most degrees, a large and a small angle by turns, so that both come near and far, left and right."""
+    edges = np.linspace(-most, most, n + 1)
     turns = sorted((float(rng.uniform(a, b)) for a, b in zip(edges[:-1], edges[1:])), key=abs)
     small, large, first = list(rng.permutation(turns[:n // 2])), list(rng.permutation(turns[n // 2:])), int(rng.integers(2))
     out = []
@@ -195,9 +197,34 @@ def headings(rng, n: int) -> list[float]:
     return out
 
 
+def footprint(name: str, robot: Robot, task: dict) -> tuple[float, float]:
+    """Of the thing a layout is named after (MAIN): half across, whichever way it is turned, and height; mm."""
+    if name == "cube_plate":
+        size = task["objects"]["cube"]["shape"]["size_mm"]
+        return float(np.hypot(*size[:2])) / 2, float(size[2])
+    if name == "slot_swap":
+        geo = Slots.from_task(task)
+        return float(np.hypot(*geo.box[:2])) / 2, geo.box[2] + geo.proud
+    return 20.0, Parts.from_task(task).top
+
+
+def cubes_everywhere(rng, n: int, robot: Robot, task: dict) -> list[dict]:
+    """The cube spread like that and turned evenly (it looks the same every 90 degrees), and likewise the plate; which of these spots make up one layout is random too."""
+    plate = task["objects"]["plate"]["shape"]
+    radius = plate["diameter_mm"] / 2
+    while True:
+        cubes, plates, out = spread(rng, n, robot, *footprint("cube_plate", robot, task)), list(spread(rng, n, robot, radius, plate["height_mm"])), []
+        for xy, turn in zip(cubes, headings(rng, n, 45.0)):
+            k = next((k for k in rng.permutation(len(plates)) if np.hypot(*(xy - plates[k])) >= radius + BESIDE), None)
+            if k is None:
+                break                                       # what is left does not go together: start over
+            out.append({"cube": xy.round(1).tolist(), "yaw": round((float(distance(xy)[1]) + turn + 45) % 90 - 45, 1), "plate": plates.pop(k).round(1).tolist()})
+        if len(out) == n:
+            return [out[i] for i in rng.permutation(n)]
+
+
 def boxes_everywhere(rng, n: int, robot: Robot, task: dict) -> list[dict]:
-    geo = Slots.from_task(task)
-    spots = spread(rng, n, robot, float(np.hypot(*geo.box[:2])) / 2, geo.box[2] + geo.proud)
+    spots = spread(rng, n, robot, *footprint("slot_swap", robot, task))
     bars, out = rng.permutation((["left", "right"] * n)[:n]), []
     for xy, turn, bar in zip(spots, headings(rng, n), bars):
         out.append({"box": xy.round(1).tolist(), "yaw": round((float(distance(xy)[1]) + turn + 180) % 360 - 180, 1), "bar": str(bar)})
@@ -215,7 +242,7 @@ def rings_everywhere(rng, n: int, robot: Robot, task: dict) -> list[dict]:
         return not any(hand._in_the_way(PartsView(spots[0] + s, (), {k: p + s for k, p in zip(names[1:], spots[1:])})) for s in np.array(AROUND) * NEAR_MM)
 
     while True:
-        post, *rings = (list(spread(rng, n, robot, 20.0, hand.parts.top)) for _ in names)
+        post, *rings = (list(spread(rng, n, robot, *footprint("ring_stack", robot, task))) for _ in names)
         out = []
         for peg in post:
             left = [(i, j) for i in range(len(rings[0])) for j in range(len(rings[1]))]
@@ -247,7 +274,7 @@ def cube_layout(rng, robot: Robot, task: dict, side: int = 0) -> dict:
     while True:
         at, onto, yaw = (rng.uniform(150, 240), rng.uniform(-60, 60)), polar(rng.uniform(170, 240), rng.uniform(-75, 75)), rng.uniform(-45, 45)
         at = polar(at[0], side * abs(at[1]) if side else at[1])
-        if np.hypot(*(at - onto)) < radius + 55 or near(hidden, at, 30) or near(hidden, onto, 10):
+        if np.hypot(*(at - onto)) < radius + BESIDE or near(hidden, at, 30) or near(hidden, onto, 10):
             continue
         def check(shift, turn):
             return (robot.env.allows_target(*(at + shift)) and robot.env.allows_target(*(onto + shift))
@@ -273,10 +300,11 @@ def in_view_from_rest(hand: Swapper, x: float, y: float, yaw: float, bar: str) -
 def rule(name: str, n: int, robot: Robot) -> str:
     """How draw_layouts spreads them, for the record."""
     main = CALLED.get(MAIN[name], MAIN[name])
-    if not leans_out(robot) or name == "cube_plate":
+    if not leans_out(robot):
         return f"random, half of them with the {main} on the arm's left and half on its right, in random order"
     return (f"spread evenly over all of the desk that the arm reaches and the overhead camera shows: that area cut into {n} pieces of the same size, near and far, from left to right, and one random spot for the "
-            f"{main} in each, " + ("headings evenly from -90 to 90 degrees with a large and a small one by turns" if name == "slot_swap" else "likewise for each ring")
+            f"{main} in each, " + {"cube_plate": "headings evenly from -45 to 45 degrees with a large and a small one by turns, likewise for the plate",
+                                   "slot_swap": "headings evenly from -90 to 90 degrees with a large and a small one by turns", "ring_stack": "likewise for each ring"}[name]
             + ", in random order. Whether the program manages it there was not asked")
 
 
@@ -284,8 +312,8 @@ def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list
     from sim.stack import layout as ring_layout          # the simulator's own way of drawing layouts: the same area and checks
     from sim.swap import layout as box_layout
     rng, out = np.random.default_rng(seed), []
-    if leans_out(robot) and name != "cube_plate":
-        return (boxes_everywhere if name == "slot_swap" else rings_everywhere)(rng, n, robot, task)
+    if leans_out(robot):
+        return {"cube_plate": cubes_everywhere, "slot_swap": boxes_everywhere, "ring_stack": rings_everywhere}[name](rng, n, robot, task)
     hand = Swapper(robot, task) if name == "slot_swap" else Stacker(robot, task) if name == "ring_stack" else None
     for side in sides(rng, n):
         if name == "cube_plate":
@@ -332,6 +360,7 @@ def _bench(name: str, task: dict, far_mm: float):
     from sim.rehearse import ZERO_ERROR
     from sim.world import SimWorld
     rig = sim_rig()
+    rig["workspace"]["far_mm"] = far_mm
     world = SimWorld(cube=(250, 80, 20), plate=(235, -100), cube_size=task["objects"]["cube"]["shape"]["size_mm"][0], offset_deg=ZERO_ERROR)
     arm = Executor(world, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["drive_margin_deg"]))
     return world, Robot(arm, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"]), Table.load(ROOT / "tests" / "data" / "sim_table.json"))
@@ -451,6 +480,73 @@ def picture(robot: Robot, name: str, task: dict, lay: dict, image) -> np.ndarray
     return img
 
 
+def overview(robot: Robot, name: str, task: dict, layouts: list[dict], image) -> np.ndarray:
+    """All layouts of a plan on one picture of the desk, numbered. With the far reach also the pieces of desk, all of the same size, from which the main thing (cube, box or post) was drawn, one spot in each."""
+    img, cam = image.copy(), robot.cam
+    ink, dark, orange, blue = (255, 255, 255), (25, 25, 25), (0, 150, 255), (255, 200, 110)
+    pixels = lambda points: np.round(cam.project([[*cam.from_robot(p), 0.0] for p in points])).astype(np.int32)
+    circle = lambda centre, across: [np.array(centre) + across / 2 * np.array([np.cos(a), np.sin(a)]) for a in np.linspace(0, 2 * np.pi, 48, endpoint=False)]
+
+    def block(centre, long, wide, yaw, aside=0.0):
+        a = np.radians(yaw)
+        turn = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        return [turn @ (np.array([long, wide]) / 2 * s + [0.0, aside]) + centre for s in ((1, 1), (1, -1), (-1, -1), (-1, 1))]
+
+    def outline(points, colour=ink, thick=2):
+        cv2.polylines(img, [pixels(points)], True, dark, thick + 2, cv2.LINE_AA)
+        cv2.polylines(img, [pixels(points)], True, colour, thick, cv2.LINE_AA)
+
+    def write(text, middle, size, colour=ink):
+        (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_DUPLEX, size, 2)
+        x, y = int(np.clip(middle[0] - w / 2, 4, img.shape[1] - w - 4)), int(np.clip(middle[1] + h / 2, h + 4, img.shape[0] - 6))
+        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_DUPLEX, size, dark, 6, cv2.LINE_AA)
+        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_DUPLEX, size, colour, 2, cv2.LINE_AA)
+
+    if leans_out(robot):
+        cut, tint = [], img.copy()
+        for k, piece in enumerate(pieces(places(robot, *footprint(name, robot, task)), len(layouts))):
+            shade = cv2.cvtColor(np.uint8([[[(100 + 100 * (k * 0.618 % 1)) % 180, 140, 240]]]), cv2.COLOR_HSV2BGR)[0, 0].tolist()          # from blue through red to orange: the mat is green
+            mask = np.zeros(img.shape[:2], np.uint8)
+            for r, b, _ in piece:
+                cv2.fillPoly(mask, [pixels([at(r + dr, b + db) for dr, db in ((-5, -1.25), (5, -1.25), (5, 1.25), (-5, 1.25))])], 255)
+            tint[mask > 0] = shade
+            cut += cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]
+        img = cv2.addWeighted(tint, 0.35, img, 0.65, 0)
+        cv2.polylines(img, cut, True, (235, 235, 235), 1, cv2.LINE_AA)
+
+    # what goes with the main thing first, with its number where no other number is; the main things on top
+    main, beside, shapes = [pixels([lay[MAIN[name]]])[0] for lay in layouts], [], []
+    if name == "cube_plate":
+        shapes = [(i, lay["plate"], task["objects"]["plate"]["shape"]["diameter_mm"], blue) for i, lay in enumerate(layouts, 1)]
+    elif name == "ring_stack":
+        parts = Parts.from_task(task)
+        shapes = [(i, lay[n], parts.rings[n].outer, colour) for n, colour in (("flat", blue), ("tall", orange)) for i, lay in enumerate(layouts, 1)]
+    for i, centre, across, colour in shapes:
+        outline(circle(centre, across), colour)
+        rim = pixels(circle(centre, across + 24 if across < 60 else across - 26))
+        spot = max(rim, key=lambda p: min(float(np.hypot(*(p - q))) for q in [*main, *beside]) + (0 if 20 < p[1] < img.shape[0] - 20 else -1000))
+        beside.append(spot)
+        write(str(i), spot, 0.6, colour)
+    for i, lay in enumerate(layouts, 1):
+        if name == "cube_plate":
+            size = task["objects"]["cube"]["shape"]["size_mm"]
+            cv2.fillPoly(img, [pixels(block(lay["cube"], size[0], size[1], lay["yaw"]))], (0, 120, 225), cv2.LINE_AA)
+            outline(block(lay["cube"], size[0], size[1], lay["yaw"]))
+        elif name == "slot_swap":
+            geo = Slots.from_task(task)
+            outline(block(lay["box"], geo.box[0], geo.box[1], lay["yaw"]))
+            for side in ("left", "right"):
+                cv2.fillPoly(img, [pixels(block(lay["box"], geo.slot[0], geo.slot[1], lay["yaw"], geo.y(side)))], orange if side == lay["bar"] else (225, 225, 225), cv2.LINE_AA)
+        else:
+            outline(circle(lay["peg"], parts.base), ink, 3)
+        write(str(i), main[i - 1], 0.75)
+    said = {"cube_plate": "orange: the cube, blue: the plate", "slot_swap": "orange: the slot the bar starts in", "ring_stack": "white: the post, blue: the flat ring, orange: the tall ring"}[name]
+    for y, text, size in ((34, f"{len(layouts)} layouts of {name}", 0.9), (64, f"number: the trial   {said}", 0.6)):
+        cv2.putText(img, text, (20, y), cv2.FONT_HERSHEY_DUPLEX, size, dark, 5, cv2.LINE_AA)
+        cv2.putText(img, text, (20, y), cv2.FONT_HERSHEY_DUPLEX, size, ink, 1 if size < 0.8 else 2, cv2.LINE_AA)
+    return img
+
+
 # ---- one trial ----
 def attempt(robot: Robot, name: str, task: dict, folder: Path, say=print) -> str:
     """Run the task once with the fixed rules, then fold the arm. Returns the program's own verdict."""
@@ -486,6 +582,10 @@ def load(folder) -> tuple[Path, dict]:
     return folder, json.loads((folder / "plan.json").read_text(encoding="utf-8"))
 
 
+def short(path: Path) -> Path:
+    return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+
 def rows(folder: Path, kind: str) -> list[dict]:
     path = folder / f"{kind}.jsonl"
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
@@ -503,7 +603,63 @@ def check_frozen(plan: dict, allow: bool = False):
                      f"{', '.join(changed) if changed else 'git cannot tell'}. Make a new plan for a new version")
 
 
+def desk(plan: dict, photo: str | None = None) -> tuple[Robot, np.ndarray]:
+    """What the layouts of a plan are drawn on: (robot, picture). For the real desk a fresh photo of it, for a simulated one the simulated desk, and a plain
+    green one where there is no camera; a plan made on somebody else's rig is seen through the camera it names."""
+    far, real = plan.get("far_mm") or 0.0, plan.get("drawn_for") == "real desk"
+    robot, camera = planning_robot(True, far)[0], plan.get("camera")
+    if real:
+        try:
+            robot = planning_robot(False)[0]
+        except (OSError, ValueError, KeyError, SystemExit):              # no rig of one's own here
+            if not camera:
+                raise SystemExit("this plan is for a real desk that is not calibrated here")
+            robot.cam = robot.table.camera = TableCamera(camera["K"], camera["dist"], camera["R"], camera["t"], camera["size"])
+            real = False
+    w, h = robot.cam.size
+    if photo:
+        image = cv2.imread(photo)
+        if image is None or image.shape[:2] != (h, w):
+            raise SystemExit(f"{photo} is not a picture of {w}x{h} pixels")
+        return robot, image
+    if real:
+        from tools.calibrate import Frames
+        try:
+            frames = Frames(robot.rig)
+            try:
+                return robot, frames.get()
+            finally:
+                frames.close()
+        except (Exception, SystemExit) as exc:                             # a picture is never worth losing the plan for
+            print(f"note: no photo from the overhead camera ({exc}), drawn on a plain desk; `show` makes the picture again")
+    elif not camera:
+        from sim.world import SimWorld
+        world = SimWorld(cube=(900, 0, 20), plate=(900, -300))             # both out of sight
+        try:
+            return robot, world.frame("top")[0]
+        finally:
+            world.close()
+    image = np.full((h, w, 3), (104, 116, 62), np.uint8)
+    shadow = [robot.cam.from_robot(p) for p in robot.rig["arm_shadow_mm"]]
+    cv2.fillPoly(image, [np.round(robot.cam.project([[*p, 0.0] for p in shadow])).astype(np.int32)], (170, 170, 170), cv2.LINE_AA)
+    return robot, image
+
+
+def draw_all(folder: Path, plan: dict, photo: str | None = None) -> Path:
+    robot, image = desk(plan, photo)
+    path, task = folder / "layouts.jpg", load_yaml(f"config/tasks/{plan['task']}.yaml")
+    cv2.imwrite(str(path), overview(robot, plan["task"], task, plan["layouts"], image), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return path
+
+
 # ---- commands ----
+def show(a):
+    folder, plan = load(a.folder)
+    print(f"all {plan['n']} layouts: {short(draw_all(folder, plan, a.photo))}")
+    for i, lay in enumerate(plan["layouts"], 1):
+        print(f"  {i:2d}  {described(plan['task'], lay)}")
+
+
 def make_plan(a):
     task = load_yaml(f"config/tasks/{a.task}.yaml")
     code = record.code_version()
@@ -526,9 +682,10 @@ def make_plan(a):
     folder = RESULTS / f"{datetime.now():%Y%m%d_%H%M%S}_{a.task}"
     folder.mkdir(parents=True)
     (folder / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"{a.n} layouts drawn with seed {seed} for {a.task}, code {(code['commit'] or 'uncommitted')[:7]}: {folder.relative_to(ROOT)}")
+    print(f"{a.n} layouts drawn with seed {seed} for {a.task}, code {(code['commit'] or 'uncommitted')[:7]}: {short(folder)}")
     print(f"criterion: {CRITERIA[a.task]}")
-    print(f"fix it in the history before the first trial:  git add {folder.relative_to(ROOT)} && git commit -m 'trial plan: {a.task}'")
+    print(f"all of them in one picture: {short(draw_all(folder, plan))}")
+    print(f"fix it in the history before the first trial:  git add {short(folder)} && git commit -m 'trial plan: {a.task}'")
 
 
 def sim_trial(folder: Path, plan: dict, i: int) -> dict:
@@ -747,11 +904,13 @@ def main():
     s.add_argument("--n", type=int, default=10)
     s.add_argument("--seed", type=int, help="default: drawn at random and recorded")
     s.add_argument("--sim", action="store_true", help="draw for the simulated desk (no calibration of yours needed)")
-    s.add_argument("--far", type=float, default=0.0, metavar="MM", help="with --sim: how far the hand may lean out, as workspace.far_mm; layouts then cover all of that (tasks 2 and 3)")
+    s.add_argument("--far", type=float, default=0.0, metavar="MM", help="with --sim: how far the hand may lean out, as workspace.far_mm (420 on a clamped base); layouts then cover all of that")
     s.add_argument("--allow-changes", action="store_true", help="development only: the plan does not name a clean version")
-    for name in ("sim", "next", "go", "judge", "report"):
+    for name in ("show", "sim", "next", "go", "judge", "report"):
         s = sub.add_parser(name)
         s.add_argument("folder")
+        if name == "show":
+            s.add_argument("--photo", help="draw on this picture from the overhead camera instead of taking one")
         if name == "sim":
             s.add_argument("--jobs", type=int, default=1, help="this many layouts at the same time (each needs about 2 GB)")
             s.add_argument("--allow-changes", action="store_true", help="development only")
@@ -759,7 +918,7 @@ def main():
             s.add_argument("verdict", choices=["yes", "no"])
             s.add_argument("--note", default="")
     a = p.parse_args()
-    {"plan": make_plan, "sim": run_sim, "next": show_next, "go": go, "judge": judge, "report": report}[a.what](a)
+    {"plan": make_plan, "show": show, "sim": run_sim, "next": show_next, "go": go, "judge": judge, "report": report}[a.what](a)
 
 
 if __name__ == "__main__":
