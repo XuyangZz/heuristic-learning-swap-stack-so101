@@ -34,7 +34,7 @@ from .kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, Unreachable, grasp_poin
 from .seek import Seek
 from .rings import STRANGER, Parts, PartsView, look_at_parts, merged, not_mat, on_edge, strangers
 from .safety import SafetyError, densify
-from .skills import Robot, SkillError
+from .skills import Robot, SkillError, aside_shadow
 from .vision import Scene
 from .wrist import TurnedRing, WristCam, anchored, post_beside, ring_in_hand, ring_turned, standing_seen
 
@@ -251,25 +251,10 @@ class Stacker:
 
     # ---- photos ----
     def _shadow(self, bearing: float, radius: float):
-        """The table hidden with the arm here, plus the base: the two patches measured from real photos (fingertips 60 degrees left/right, 150 mm from the axis), rotated and stretched for other angles and distances.
-        Without measurements the straight-ahead shadow of the folded arm is rotated with the hand, which is much bigger."""
-        a, real = np.radians(bearing), self.robot.rig.get("aside_shadow_mm")
+        """The table hidden with the arm here, see skills.aside_shadow; at AHEAD it is what the folded arm hides."""
         if (bearing, radius) == AHEAD:
             return np.array(self.robot.rig["arm_shadow_mm"], np.float32)
-        if real:
-            side = 1 if bearing > 0 else -1
-            more, arm = a - side * np.radians(60.0), np.array(real["left" if side > 0 else "right"], float) - [PAN_AXIS_X, 0]
-            arm = arm @ np.array([[np.cos(more), np.sin(more)], [-np.sin(more), np.cos(more)]])
-            far = np.hypot(*arm.T)[:, None]
-            arm = arm * (1 + np.where(far > 100, radius - 150.0, 0.0) / far) + [PAN_AXIS_X, 0]
-            base, out = np.array(real["base"], float)[::-side], -40.0                    # the base and arm patches join into one polygon outside the picture (x = out)
-            ends = lambda p: np.vstack([[out, p[0, 1]], p, [out, p[-1, 1]]])
-            return np.vstack([ends(base), ends(arm if (arm[0, 1] - arm[-1, 1]) * side < 0 else arm[::-1])]).astype(np.float32)
-        far, turn = self.robot.rig["arm"]["ready_radius_mm"], np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
-        arm = np.array(self.robot.rig["arm_shadow_mm"], float) - [PAN_AXIS_X, 0]
-        arm[arm[:, 0] > 100, 0] += radius - far
-        arm = arm @ turn + [PAN_AXIS_X, 0]
-        return cv2.convexHull(np.vstack([arm, [[0, -75], [110, -75], [110, 75], [0, 75]]]).astype(np.float32)).reshape(-1, 2)
+        return aside_shadow(self.robot.rig, bearing, radius)
 
     def _known(self) -> list:
         """Positions of the parts already known."""

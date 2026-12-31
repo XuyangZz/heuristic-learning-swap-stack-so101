@@ -270,3 +270,44 @@ def test_without_far_reach_a_far_cube_is_left_alone(bench, task):
     assert Runner(robot, LocalBrain(), task, say=said.append).run() == "stopped"
     x, y, *_ = world.body_xy_yaw()
     assert np.hypot(x - 380, y - 40) < 1 and any("outside the workspace" in line for line in said), said[-3:]
+
+
+def _spot(r, bearing):
+    """Table position r mm from the base's turning axis, bearing degrees to the left."""
+    return float(38.8353 + r * np.cos(np.radians(bearing))), float(r * np.sin(np.radians(bearing)))
+
+
+def _done_into_the_plate(bench, task, monkeypatch, cube, plate, yaw):
+    world, robot = bench
+    _reaching_far(monkeypatch, robot)
+    world.set_cube(*cube, yaw)
+    world.set_plate(*plate)
+    said = []
+    assert Runner(robot, LocalBrain(), task, say=said.append).run() == "done", said[-3:]
+    x, y, z, _ = world.body_xy_yaw()
+    assert np.hypot(x - plate[0], y - plate[1]) < 35 and z < 40        # within the plate's flat bottom
+
+
+def test_a_far_cube_goes_into_a_near_plate(bench, task, monkeypatch):
+    """Far out the hand leans a lot, near the arm it is upright: the cube is let go tilted and settles flat in the plate."""
+    _done_into_the_plate(bench, task, monkeypatch, _spot(395, 5), _spot(152, -56), 37)
+
+
+@pytest.mark.parametrize("off", [pytest.param(-40, marks=pytest.mark.xfail(reason="far out and about 40 degrees off, the pads do not always square it")), 0, 25, 44],
+                         ids=lambda v: f"{v} degrees off straight")
+def test_a_far_cube_is_taken_however_it_is_turned(bench, task, monkeypatch, off):
+    """Far out the wrist cannot turn to every face of the cube: the fingers come in as close to one as they can and square it."""
+    _done_into_the_plate(bench, task, monkeypatch, _spot(385, 51), _spot(230, -50), (51 + 90 + off) % 90)
+
+
+def test_a_cube_the_folded_arm_hides_is_found_by_moving_aside(bench, task, monkeypatch):
+    _done_into_the_plate(bench, task, monkeypatch, _spot(185, 1), _spot(331, -25), 69)
+
+
+def test_a_plate_cut_off_by_the_edge_of_the_picture_still_takes_the_cube(bench, task, monkeypatch):
+    _done_into_the_plate(bench, task, monkeypatch, _spot(239, 6), _spot(195, 69), 22)
+
+
+def test_far_to_one_side_the_hand_gets_away_again_after_letting_go(bench, task, monkeypatch):
+    """Straight up from where it let go cannot always be planned out there: it goes back the way it came down."""
+    _done_into_the_plate(bench, task, monkeypatch, _spot(326, 30), _spot(295, 66), 30)

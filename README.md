@@ -568,8 +568,12 @@ the authors' desk the fingertips got to 43 cm with the hand leaning outwards. To
 What to know:
 
 - Past about 28 cm the hand leans, and keeps a similar lean while carrying, so that things are put down level. The
-  fingers close straight across the arm; a cube must have a face roughly towards the arm (within 20° always works,
-  within 45° mostly).
+  fingers close as nearly straight across the arm as they can. A turned cube is taken along one of its faces; where the
+  wrist cannot turn that far, straight across, and the pads square it (at the very end of the reach, about 40° off, that
+  sometimes fails: it is noticed, and the cube is taken again).
+- Task 1 only: if the lean for picking up far out does not match the one for putting down near (or the other way
+  round), the cube is let go tilted and settles flat in the plate. What the folded arm hides is looked at again with the
+  arm out to one side.
 - Task 1 picks up and puts down out there. Tasks 2 and 3 first bring nearer what stands too far, then work as usual: the
   slot box is towed by the bar standing in it, the post by its rod, the rings are picked up and set down. They stay near
   afterwards. `anything` keeps to the upright range.
@@ -586,7 +590,7 @@ shows whole (41 cm out, 90° to both sides), weights and friction at random, the
 
 | | Done |
 |---|---|
-| Task 1, cube up to 30 / 37 / 42 cm out | 30 of 33 / 37 of 38 / 23 of 33 (so far out the hand often finds no suitable pose) |
+| Task 1, cube up to 30 / 37 / 41 cm out | 115 of 115 / 76 of 76 / 48 of 49 (run on its own: cube turned any way, plate within 38 cm, photo 2.5 mm off, weights and friction not varied) |
 | Task 2, box turned by any angle | 80 of 80, 24 of them with the box lying crosswise |
 | Task 3, post and both rings | 40 of 40 |
 
