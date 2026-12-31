@@ -1,0 +1,93 @@
+{
+ "task": "slot_swap",
+ "n": 10,
+ "seed": 983143,
+ "created": "2026-12-30T22:35:05",
+ "commit": "aeb873ec36a9096bda18748c7264ad0d7ead532c",
+ "criterion": "The bar stands fully down in the other slot and the box stands flat on the desk; nobody touches anything after the start.",
+ "decisions": "fixed rules, no neural network",
+ "drawn_for": "simulation",
+ "calibration": null,
+ "layouts": [
+  {
+   "box": [
+    190.0,
+    -128.4
+   ],
+   "yaw": -55.7,
+   "bar": "right"
+  },
+  {
+   "box": [
+    189.7,
+    -120.1
+   ],
+   "yaw": -30.6,
+   "bar": "right"
+  },
+  {
+   "box": [
+    183.8,
+    -121.8
+   ],
+   "yaw": -74.1,
+   "bar": "right"
+  },
+  {
+   "box": [
+    229.1,
+    89.1
+   ],
+   "yaw": 7.7,
+   "bar": "right"
+  },
+  {
+   "box": [
+    204.6,
+    -103.6
+   ],
+   "yaw": 1.6,
+   "bar": "right"
+  },
+  {
+   "box": [
+    218.7,
+    106.0
+   ],
+   "yaw": 49.1,
+   "bar": "left"
+  },
+  {
+   "box": [
+    223.2,
+    80.5
+   ],
+   "yaw": 7.7,
+   "bar": "right"
+  },
+  {
+   "box": [
+    216.5,
+    78.4
+   ],
+   "yaw": 75.8,
+   "bar": "right"
+  },
+  {
+   "box": [
+    181.4,
+    -125.7
+   ],
+   "yaw": -33.8,
+   "bar": "left"
+  },
+  {
+   "box": [
+    189.1,
+    -109.5
+   ],
+   "yaw": -43.7,
+   "bar": "right"
+  }
+ ]
+}
