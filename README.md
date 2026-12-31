@@ -33,7 +33,7 @@ arm on two evenings (December 29 and 30, 2026, the authors' desk):
 | Task | Result with this code |
 |---|---|
 | 1 · `cube_plate` | succeeded once with Gemini, after recalibrating a camera that had been moved |
-| 2 · `slot_swap` | **9 of 10 scored random layouts** with version v1.1 (`results/20261230_223903_slot_swap`); the tenth was broken off by our own helper page. Before that 4 of 4 swaps |
+| 2 · `slot_swap` | **9 of 10 scored random layouts** with version v1.1 (`results/20261230_223903_slot_swap`), all of them near the arm: the box 18 to 21 cm out; the tenth was broken off by our own helper page. Before that 4 of 4 swaps |
 | 3 · `ring_stack` | second evening, after `check_wrist.py` and `--practice aim`: both rings on at the first try (one run). Aimed 6 mm off on purpose, the post tipped the tall ring about 15°; it was set down, one regrip closed on nothing, and it went on at the next try |
 | `anything` | not run |
 
@@ -600,7 +600,7 @@ as seen from the arm, which is how the photo shows them.
 
 ### Reaching farther (optional)
 
-With the hand pointing straight down the programs stop about 28 cm from the arm. The arm itself reaches farther: on
+With the hand pointing straight down the programs stop 25 to 28 cm from the arm, depending on the thing. The arm itself reaches farther: on
 the authors' desk the fingertips got to 43 cm with the hand leaning outwards. To let the tasks use that:
 
 1. **Clamp the base to the desk.** Stretched out, the arm's own weight tips a base that merely stands there. The hand now
@@ -657,9 +657,9 @@ What to know:
 - **Neither the calibration nor the tasks have run that far out on a real arm yet.**
 
 How often it works in simulation, with layouts spread evenly over all that the arm reaches and the camera shows whole (41 cm
-out, up to 90° to both sides). Tasks 2 and 3 with weights and friction at random and the photo 2.5 mm off. "Harder" is closer to a
-real arm: in all three tasks the photo is off and the friction random, and the gripper also tires, the clamped base gives a
-little and the joints are stickier; in tasks 2 and 3 the wrist camera sits a bit askew as well.
+out, up to 90° to both sides). Tasks 2 and 3 with weights and friction at random and the photo 2.5 mm off. "Harder" is `trials.py
+sim --harder`, closer to a real arm: in all three tasks the photo is off and the friction random, and the gripper also tires, the
+clamped base gives a little and the joints are stickier; in tasks 2 and 3 the wrist camera sits a bit askew as well.
 
 | | Done | Harder |
 |---|---|---|
@@ -716,6 +716,9 @@ git add results && git commit -m "trial plan: cube_plate"
 ```bash
 uv run python tools/trials.py sim results/<folder> --jobs 4    # the same layouts in simulation, under a camera hung like yours
 ```
+
+Add `--harder` for a simulation closer to a real arm: weights and friction at random, the photo 2.5 mm off, a gripper that tires,
+a base that gives a little, stickier joints. It is recorded on its own.
 
 Then, with the arm service running with `--motion`, repeat for each trial:
 

@@ -117,12 +117,14 @@ def test_all_layouts_in_one_picture(leaning, name, tmp_path, monkeypatch):
             u, v = np.round(robot.cam.project([[*robot.cam.from_robot(spot), 0.0]])[0]).astype(int)
             here = drawn[max(v - 80, 0):v + 80, max(u - 80, 0):u + 80]
             assert (here.max(-1) > 200).any() and (here.max(-1) < 40).any(), "an outline there, light with a dark edge"
-    # a plan made on another rig can be looked at without one's own: through the camera it names
-    monkeypatch.setattr(trials, "planning_robot", lambda sim, far_mm=0.0, was=trials.planning_robot: was(True, far_mm) if sim else (_ for _ in ()).throw(FileNotFoundError("no rig here")))
+    # a plan made on another desk can be looked at without one of one's own, and with one: through the camera it names
+    drawn_for, own = trials.planning_robot, []
+    monkeypatch.setattr(trials, "planning_robot", lambda sim, far_mm=0.0: drawn_for(True, far_mm) if sim or own else (_ for _ in ()).throw(trials.MissingSetting("no rig here")))
     plan = {"task": name, "n": 5, "far_mm": 420.0, "drawn_for": "real desk", "layouts": trials.draw_layouts(name, 5, 3, leaning, task),
             "camera": {k: v for k, v in Table.load(ROOT / "tests" / "data" / "slots" / "table_20261230.json").camera.to_dict().items() if k in ("K", "dist", "R", "t", "size")}}
-    robot, image = trials.desk(plan)
-    assert abs(robot.cam.centre[2] - 557) < 2 and image.shape == (720, 1280, 3)
+    for own[:] in ([], [True]):
+        robot, image = trials.desk(plan)
+        assert abs(robot.cam.centre[2] - 557) < 2 and np.hypot(*(robot.cam.centre - leaning.cam.centre)[:2]) > 30 and image.shape == (720, 1280, 3)
     assert trials.draw_all(tmp_path, plan).stat().st_size > 20000
 
 
@@ -147,7 +149,12 @@ def test_plan_draws_its_picture(tmp_path, monkeypatch, capsys):
     plan = json.loads((folder / "plan.json").read_text())
     assert plan["seed"] == 8 and "likewise for the plate" in plan["drawing"] and (folder / "layouts.jpg").exists() and "layouts.jpg" in capsys.readouterr().out
     trials.show(SimpleNamespace(folder=str(folder), photo=str(folder / "layouts.jpg")))
-    assert capsys.readouterr().out.count(" cm at ") == 8, "cube and plate of four layouts, in words"
+    said = capsys.readouterr().out
+    assert said.count(" cm at ") == 8 and said.count("clockwise") == 4, "cube and plate of four layouts, in words"
+    assert trials.described("slot_swap", {"box": trials.at(300, -24).tolist(), "yaw": -44.0, "bar": "left"}) == "box 30 cm at 24° right, turned 20° clockwise, bar in its left slot"
+    with pytest.raises(SystemExit, match="drawn for the simulated desk"):
+        trials.for_this_desk(plan, real=True)                   # its camera hangs elsewhere
+    trials.for_this_desk(plan, real=False)
     with pytest.raises(SystemExit, match="not a picture of"):
         trials.show(SimpleNamespace(folder=str(folder), photo="docs/range.jpg"))
     assert trials.open_sim("cube_plate", load_yaml("config/tasks/cube_plate.yaml"), plan)[1].env.far == 420.0, "the simulated arm may lean out as well"
@@ -190,6 +197,27 @@ def test_the_report_counts_every_trial_and_marks_the_first_try(tmp_path):
     text = trials.report_text(folder, plan)
     assert "**1 of 2 (50 %)**, 1 trials still to run" in text and "3 of 3 (100 %)" in text
     assert "cube on the rim" in text and "first try of this version" in text
+
+
+def test_the_harder_simulation_is_recorded_on_its_own(tmp_path, monkeypatch):
+    """What counts as harder is applied to each task's bench, differently for each layout and the same every time."""
+    built = {}
+    monkeypatch.setattr(trials, "_bench", lambda name, task, far_mm, **how: built.setdefault(name, []).append(how) or (None, SimpleNamespace(rig={"cameras": {"wrist": {"hand_eye": {"turn": [0.1, 0.0, 0.0]}}}})))
+    for name in trials.CRITERIA:
+        for seed in (1, 1, 2):
+            _, robot = trials.open_sim(name, {}, {"far_mm": 420.0}, np.random.default_rng(seed))
+            assert (robot.rig["cameras"]["wrist"]["hand_eye"]["turn"] == [0.1, 0.0, 0.0]) == (name == "cube_plate")
+        trials.open_sim(name, {}, {"far_mm": 420.0})
+        first, again, other, plain = built[name]
+        assert first == again != other and plain == {} and all(first[k] == v for k, v in trials.HARDER.items()) and len(first) > len(trials.HARDER) + 1
+    plan = {"task": "cube_plate", "n": 2, "seed": 1, "created": "t", "commit": "abc", "criterion": "c", "decisions": "rules", "layouts": [{"cube": [300.0, 0.0], "yaw": 0.0, "plate": [250.0, 200.0]}] * 2}
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    monkeypatch.setattr(trials, "check_frozen", lambda *_: None)
+    monkeypatch.setattr(trials, "sim_trial", lambda folder, plan, i, harder: {"trial": i, "success": not harder or i == 1, "seconds": 30 + i, "error": None if not harder or i == 1 else "SkillError: missed"})
+    for harder in (False, True):
+        trials.run_sim(SimpleNamespace(folder=str(tmp_path), allow_changes=True, harder=harder))
+    text = trials.report_text(tmp_path, plan)
+    assert "same layouts: 2 of 2" in text and "stickier joints): 1 of 2" in text and "| yes, 32 s | **no**, 32 s | – |" in text and "harder: SkillError: missed" in text
 
 
 def test_a_trial_in_simulation_is_recorded(tmp_path, monkeypatch):

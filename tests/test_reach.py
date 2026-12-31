@@ -54,6 +54,14 @@ def test_the_arm_only_goes_where_its_base_joint_turns(cam):
     assert max(abs(p["b"]) for p in reach.survey(cam, rig(420), 60.0)) < 60
 
 
+def test_the_tool_shows_the_simulated_desk_without_anything_of_ones_own(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(tool, "ROOT", tmp_path)
+    monkeypatch.setattr(tool, "load_rig", lambda: pytest.fail("needs no rig file"))
+    monkeypatch.setattr(sys, "argv", ["range.py", "--sim"])
+    tool.main()
+    assert "41 cm leaning" in capsys.readouterr().out and len(list((tmp_path / "runs").glob("*_range.jpg"))) == 1
+
+
 def test_the_tool_draws_on_a_stored_picture_without_the_arm(cam, monkeypatch, tmp_path, capsys):
     """Nothing moves, and no camera is needed with --photo."""
     photo, table = tmp_path / "desk.jpg", tmp_path / "config" / "table.json"

@@ -2,6 +2,7 @@
 
   python tools/range.py                 after the overhead camera is calibrated (README steps 5 and 6)
   python tools/range.py --photo x.jpg   draw on a stored picture instead of taking one
+  python tools/range.py --sim           the simulated desk with the hand leaning out: no arm, camera or calibration needed
 
 Green: the upright hand gets at it. Orange: only with the hand leaning out (workspace.far_mm). Red: the arm would reach it, but the
 camera does not see a thing there whole, or the folded arm is in the way.
@@ -55,7 +56,12 @@ def report(cam, rig, turns_deg: float) -> list[str]:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--photo", help="draw on this picture instead of taking one")
+    p.add_argument("--sim", action="store_true", help="the simulated desk, with the hand leaning out: nothing of yours is needed")
     a = p.parse_args()
+    if a.sim:
+        from tools.trials import desk
+        robot, img = desk({"far_mm": 420.0})
+        return draw(robot.rig, robot.cam, float(robot.kin.limits[0][1]), img)
     rig = load_rig()
     path = table_path(rig, True)
     if not path.exists():
@@ -66,8 +72,6 @@ def main():
     except (OSError, ValueError, MissingSetting):
         turns = joint_limits(NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"])[0]
         print("note: your arm's calibration file was not found; assuming a usual SO-101 base joint")
-    for line in report(cam, rig, float(turns[1])):
-        print(line)
     if a.photo:
         img = cv2.imread(a.photo)
         if img is None or (img.shape[1], img.shape[0]) != cam.size:
@@ -75,9 +79,15 @@ def main():
     else:
         from tools.calibrate import desk_photo
         img = desk_photo(rig, cam)
+    draw(rig, cam, float(turns[1]), img)
+
+
+def draw(rig, cam, turns_deg: float, img) -> None:
+    for line in report(cam, rig, turns_deg):
+        print(line)
     out = ROOT / rig["files"]["runs"] / f"{datetime.now():%Y%m%d_%H%M%S}_range.jpg"
     out.parent.mkdir(exist_ok=True)
-    cv2.imwrite(str(out), reach.draw(img, cam, reach.survey(cam, rig, float(turns[1])), max(float(rig["workspace"].get("far_mm") or 0.0) - 10.0, reach.UPRIGHT)))
+    cv2.imwrite(str(out), reach.draw(img, cam, reach.survey(cam, rig, turns_deg), max(float(rig["workspace"].get("far_mm") or 0.0) - 10.0, reach.UPRIGHT)))
     print("drawn:  ", out)
 
 

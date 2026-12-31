@@ -2,7 +2,7 @@
 
   python tools/trials.py plan --task cube_plate --n 10    draw the layouts and fix the criterion (commit the code first)
   python tools/trials.py show results/<folder>            all layouts in one picture (plan makes one too)
-  python tools/trials.py sim results/<folder> --jobs 4    all of them in simulation
+  python tools/trials.py sim results/<folder> --jobs 4    all of them in simulation; --harder: closer to a real arm (see HARDER)
   python tools/trials.py next results/<folder>            real arm: a picture of where the next trial's things go
   python tools/trials.py go results/<folder>              check they are there, then run it (the arm moves)
   python tools/trials.py judge results/<folder> yes|no    what the person at the arm saw; then `next` again
@@ -35,7 +35,7 @@ import numpy as np  # noqa: E402
 
 from gso101 import reach, record  # noqa: E402
 from gso101.brain import LocalBrain  # noqa: E402
-from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, sizes_measured, table_path, wrist_checked  # noqa: E402
+from gso101.config import NOMINAL_CALIBRATION, ROOT, MissingSetting, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, sizes_measured, table_path, wrist_checked  # noqa: E402
 from gso101.film import Film  # noqa: E402
 from gso101.kinematics import PAN_AXIS_X, Unreachable, grasp_point  # noqa: E402
 from gso101.motion import Executor, MotionFault  # noqa: E402
@@ -67,7 +67,11 @@ AROUND = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))         # a layout is kept o
 CALLED = {"peg": "post", "flat": "flat ring", "tall": "tall ring"}
 APART = 70.0                        # middles of the post and the rings at least this far apart, mm
 BESIDE = 55.0                       # the middle of the cube at least this far outside the plate's rim, mm: the open fingers come down around it
+ELSEWHERE = 30.0                    # an overhead camera this many mm from where the plan has it is another desk's, or was moved
 SPACED = 0.6                        # two spots drawn for the same thing are at least this far apart, in widths of a piece (see spread)
+# sim --harder: a gripper that tires, a clamped base that gives a little, stickier joints (sim/world.py); besides, for every layout anew, weights and friction at random, the photo PHOTO_OFF mm
+# off in some direction and, where it is used, the wrist camera about EYE_OFF degrees askew
+HARDER, PHOTO_OFF, EYE_OFF = dict(grip_torque=0.35, base_give=0.2, friction_scale=1.15), 2.5, 1.2
 MAIN = {"cube_plate": "cube", "slot_swap": "box", "ring_stack": "peg"}          # the side this thing is on is the side of the layout
 
 
@@ -259,13 +263,21 @@ def leans_out(robot: Robot) -> bool:
 
 
 def described(name: str, lay: dict) -> str:
-    """Where the things of a layout stand, for a person: distance from the turning axis of the base, direction, how far the box is turned from pointing at the arm."""
+    """Where the things of a layout stand, in words; WORDS says how to read them."""
     def where(p):
         r, b = distance(p)
         return f"{r / 10:.0f} cm at {abs(b):.0f}° {'left' if b > 0 else 'right'}"
+
+    def turned(p, every):
+        t = (lay["yaw"] - distance(p)[1] + every / 2) % every - every / 2
+        return f"turned {abs(t):.0f}° {'counterclockwise' if t > 0 else 'clockwise'}"
     if name == "slot_swap":
-        return f"{where(lay['box'])}, turned {(lay['yaw'] - distance(lay['box'])[1] + 90) % 180 - 90:+.0f}°"
-    return ", ".join(f"{CALLED.get(k, k)} {where(lay[k])}" for k in ("cube", "plate", "peg", "flat", "tall") if k in lay)
+        return f"box {where(lay['box'])}, {turned(lay['box'], 180)}, bar in its {lay['bar']} slot"
+    return ", ".join(f"{CALLED.get(k, k)} {where(lay[k])}" + (f", {turned(lay[k], 90)}" if k == "cube" else "") for k in ("cube", "plate", "peg", "flat", "tall") if k in lay)
+
+
+WORDS = ("distances from the turning axis of the base, left and right as seen from the arm, 0° straight ahead; turned: seen from above, from where the long side of the box "
+         "(or a face of the cube) points at the arm")
 
 
 def cube_layout(rng, robot: Robot, task: dict, side: int = 0) -> dict:
@@ -332,11 +344,18 @@ def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list
 
 
 # ---- the arm, real or simulated ----
-def open_sim(name: str, task: dict, plan: dict):
-    """A fresh simulated bench for one trial of the plan: (world, robot)."""
-    world, robot = _bench(name, task, plan.get("far_mm") or 0.0)
+def open_sim(name: str, task: dict, plan: dict, rng=None):
+    """A fresh simulated bench for one trial of the plan: (world, robot). With rng the harder one."""
+    how = {} if rng is None else {**HARDER, "seed": int(rng.integers(10**6)), **{
+        "cube_plate": lambda: dict(grip_friction=rng.uniform(0.35, 0.6)), "slot_swap": lambda: dict(box_g=rng.uniform(20, 50), desk=rng.uniform(0.25, 0.6)),
+        "ring_stack": lambda: dict(friction=rng.uniform(0.2, 0.4), desk=rng.uniform(0.3, 0.6), density=rng.uniform(450, 800), grip_friction=rng.uniform(0.35, 0.6))}[name]()}
+    world, robot = _bench(name, task, plan.get("far_mm") or 0.0, **how)
     if plan.get("camera"):
         hang_alike(world, robot, plan["camera"])
+    if rng is not None and name != "cube_plate":
+        eye = robot.rig["cameras"]["wrist"]["hand_eye"]
+        askew = cv2.Rodrigues(np.radians(rng.normal(0, EYE_OFF, 3)))[0] @ cv2.Rodrigues(np.array(eye["turn"], float))[0]
+        eye["turn"] = cv2.Rodrigues(askew)[0].ravel().tolist()
     return world, robot
 
 
@@ -350,18 +369,18 @@ def hang_alike(world, robot: Robot, real: dict):
     robot.cam = robot.table.camera = new
 
 
-def _bench(name: str, task: dict, far_mm: float):
+def _bench(name: str, task: dict, far_mm: float, **how):
     if name == "slot_swap":
         from sim.swap import bench
-        return bench(task, box=(620.0, 0.0, 0.0), far_mm=far_mm)             # out of the way until it is put where the plan says
+        return bench(task, box=(620.0, 0.0, 0.0), far_mm=far_mm, **how)      # out of the way until it is put where the plan says
     if name == "ring_stack":
         from sim.stack import bench
-        return bench(task, far_mm=far_mm)
+        return bench(task, far_mm=far_mm, **how)
     from sim.rehearse import ZERO_ERROR
     from sim.world import SimWorld
     rig = sim_rig()
     rig["workspace"]["far_mm"] = far_mm
-    world = SimWorld(cube=(250, 80, 20), plate=(235, -100), cube_size=task["objects"]["cube"]["shape"]["size_mm"][0], offset_deg=ZERO_ERROR)
+    world = SimWorld(cube=(250, 80, 20), plate=(235, -100), cube_size=task["objects"]["cube"]["shape"]["size_mm"][0], offset_deg=ZERO_ERROR, **how)
     arm = Executor(world, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["drive_margin_deg"]))
     return world, Robot(arm, rig, joint_limits(NOMINAL_CALIBRATION, rig["arm"]["plan_margin_deg"]), Table.load(ROOT / "tests" / "data" / "sim_table.json"))
 
@@ -605,17 +624,22 @@ def check_frozen(plan: dict, allow: bool = False):
 
 def desk(plan: dict, photo: str | None = None) -> tuple[Robot, np.ndarray]:
     """What the layouts of a plan are drawn on: (robot, picture). For the real desk a fresh photo of it, for a simulated one the simulated desk, and a plain
-    green one where there is no camera; a plan made on somebody else's rig is seen through the camera it names."""
+    green one where there is no camera; a plan made on somebody else's desk (or before the camera was moved) is seen through the camera it names."""
     far, real = plan.get("far_mm") or 0.0, plan.get("drawn_for") == "real desk"
     robot, camera = planning_robot(True, far)[0], plan.get("camera")
     if real:
         try:
-            robot = planning_robot(False)[0]
-        except (OSError, ValueError, KeyError, SystemExit):              # no rig of one's own here
-            if not camera:
-                raise SystemExit("this plan is for a real desk that is not calibrated here")
-            robot.cam = robot.table.camera = TableCamera(camera["K"], camera["dist"], camera["R"], camera["t"], camera["size"])
-            real = False
+            own = planning_robot(False)[0]
+        except (OSError, ValueError, KeyError, MissingSetting):          # no desk of one's own here
+            own = None
+        then = camera and TableCamera(camera["K"], camera["dist"], camera["R"], camera["t"], camera["size"])
+        real = own is not None and (then is None or np.linalg.norm(own.cam.centre - then.centre) < ELSEWHERE)
+        if real:
+            robot = own
+        elif then is None:
+            raise SystemExit("this plan is for a real desk that is not calibrated here")
+        else:
+            robot.cam = robot.table.camera = then
     w, h = robot.cam.size
     if photo:
         image = cv2.imread(photo)
@@ -646,6 +670,7 @@ def show(a):
     print(f"all {plan['n']} layouts: {short(draw_all(folder, plan, a.photo))}")
     for i, lay in enumerate(plan["layouts"], 1):
         print(f"  {i:2d}  {described(plan['task'], lay)}")
+    print(f"({WORDS})")
 
 
 def make_plan(a):
@@ -676,11 +701,11 @@ def make_plan(a):
     print(f"fix it in the history before the first trial:  git add {short(folder)} && git commit -m 'trial plan: {a.task}'")
 
 
-def sim_trial(folder: Path, plan: dict, i: int) -> dict:
+def sim_trial(folder: Path, plan: dict, i: int, harder: bool = False) -> dict:
     """Layout i in simulation, on a bench of its own. Returns its line for the record."""
-    name, lay, place = plan["task"], plan["layouts"][i - 1], folder / f"sim_{i:02d}"
-    task = load_yaml(f"config/tasks/{name}.yaml")
-    world, robot = open_sim(name, task, plan)                   # the arm starts folded, as on the real desk
+    name, lay, place = plan["task"], plan["layouts"][i - 1], folder / f"sim_{'harder_' * harder}{i:02d}"
+    task, rng = load_yaml(f"config/tasks/{name}.yaml"), np.random.default_rng([plan["seed"], i]) if harder else None
+    world, robot = open_sim(name, task, plan, rng)              # the arm starts folded, as on the real desk
     line = {"trial": i, "started": datetime.now().isoformat(timespec="seconds"), "judged_by": "simulator", "error": None}
     start = world.now()
     try:
@@ -689,6 +714,9 @@ def sim_trial(folder: Path, plan: dict, i: int) -> dict:
         line["placed"] = observe(robot, name, task, robot.snap(robot.rig["arm_shadow_mm"]), lay)
         line["check_would_refuse"] = differences(name, lay, line["placed"])
         record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, sim=True, trial=i)
+        if harder:
+            way = rng.uniform(0, 2 * np.pi)
+            robot.cam.correction[:, 2] += PHOTO_OFF * np.array([np.cos(way), np.sin(way)])
         line["program"] = attempt(robot, name, task, place, say=lambda *_: None)
     except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
         line["program"], line["error"] = "broke off", f"{type(exc).__name__}: {exc}"
@@ -700,23 +728,25 @@ def sim_trial(folder: Path, plan: dict, i: int) -> dict:
 def run_sim(a):
     folder, plan = load(a.folder)
     check_frozen(plan, a.allow_changes)
-    done, jobs = rows(folder, "sim"), getattr(a, "jobs", 1)
+    jobs, harder = getattr(a, "jobs", 1), getattr(a, "harder", False)
+    kind = "sim_harder" if harder else "sim"
+    done = rows(folder, kind)
     todo = [i for i in range(1, plan["n"] + 1) if i not in {d["trial"] for d in done}]
 
     def keep(line):
         done.append(line)
         done.sort(key=lambda d: d["trial"])
-        write_rows(folder, "sim", done)
+        write_rows(folder, kind, done)
         print(f"trial {line['trial']}/{plan['n']}: {'success' if line['success'] else 'FAILED'} in {line['seconds']} s" + (f" ({line['error']})" if line["error"] else ""), flush=True)
 
     if jobs > 1:
         with ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as pool:
-            for ready in as_completed([pool.submit(sim_trial, folder, plan, i) for i in todo]):
+            for ready in as_completed([pool.submit(sim_trial, folder, plan, i, harder) for i in todo]):
                 keep(ready.result())
     else:
         for i in todo:
-            keep(sim_trial(folder, plan, i))
-    print(f"simulation: {sum(d['success'] for d in done)} of {len(done)}")
+            keep(sim_trial(folder, plan, i, harder))
+    print(f"simulation{', harder' * harder}: {sum(d['success'] for d in done)} of {len(done)}")
 
 
 def waiting(done: list[dict]) -> dict | None:
@@ -776,11 +806,17 @@ class _Mute:
         return getattr(self.stream, name)
 
 
+def for_this_desk(plan: dict, real: bool) -> None:
+    if real and plan.get("drawn_for") == "simulation":
+        raise SystemExit(f"this plan was drawn for the simulated desk, whose camera hangs elsewhere. Draw one for yours: python tools/trials.py plan --task {plan['task']} --n {plan['n']}")
+
+
 def show_next(a):
     folder, plan, i, _ = next_trial(a)
     check_frozen(plan)
     name, task = plan["task"], load_yaml(f"config/tasks/{plan['task']}.yaml")
-    robot, _, _ = real_robot()
+    robot, _, real = real_robot()
+    for_this_desk(plan, real)
     path, image = folder / f"{i:02d}_place.jpg", robot.arm.frame("top")[0]
     cv2.imwrite(str(path), picture(robot, name, task, plan["layouts"][i - 1], image), [cv2.IMWRITE_JPEG_QUALITY, 90])
     for text in warnings(robot, plan["layouts"], image) if i == 1 else []:
@@ -796,6 +832,7 @@ def go(a):
         raise SystemExit("commit the plan before the first trial, so that it is fixed in advance")
     name, task = plan["task"], load_yaml(f"config/tasks/{plan['task']}.yaml")
     robot, table, real = real_robot()
+    for_this_desk(plan, real)
     if not real:
         print("note: the service is simulated; this does not count as a real-arm result")
     if real:
@@ -853,7 +890,7 @@ def judge(a):
 
 
 def report_text(folder: Path, plan: dict) -> str:
-    sim, real = rows(folder, "sim"), [d for d in rows(folder, "real") if d["success"] is not None]
+    sim, hard, real = rows(folder, "sim"), rows(folder, "sim_harder"), [d for d in rows(folder, "real") if d["success"] is not None]
     earlier = [p.parent.name for p in folder.parent.glob("*/plan.json") if p.parent != folder and p.parent.name < folder.name
                and json.loads(p.read_text(encoding="utf-8"))["commit"] == plan["commit"] and (p.parent / "real.jsonl").exists()]
     score = lambda got: f"{sum(d['success'] for d in got)} of {len(got)} ({100 * sum(d['success'] for d in got) / len(got):.0f} %)" if got else "not run"
@@ -864,17 +901,17 @@ def report_text(folder: Path, plan: dict) -> str:
            f"- Real arm: **{score(real)}**{'' if len(real) == plan['n'] or not real else f', {plan['n'] - len(real)} trials still to run'}"
            + ("" if all(d.get("real_arm", True) for d in real) else " (NOT the real arm: a simulated service was used)"),
            f"- Simulation, same layouts: {score(sim)}",
+           *([f"- Simulation, same layouts, harder (weights and friction at random, photo {PHOTO_OFF} mm off, a gripper that tires, a base that gives, stickier joints): {score(hard)}"] if hard else []),
            *([f"- Calibration files used on the arm: {', '.join(sorted(used))}" + (" (it changed during the batch)" if len(used) > 1 else "")]
              if (used := {d["calibration"] for d in real if d.get("calibration")}) else []),
            *([f"- Real batches of this code before this one: {len(earlier)}" + (" (so this is the first try of this version on the arm)" if not earlier else "")] if real else []),
-           "", "| # | layout | simulation | real arm | program said | s | note |", "|---|---|---|---|---|---|---|"]
-    mark = lambda d: "–" if d is None else "yes" if d["success"] else "**no**"
+           "", f"| # | layout | simulation | {'harder | ' if hard else ''}real arm | program said on the arm | note |", f"|---|---|---|{'---|' if hard else ''}---|---|---|"]
+    mark = lambda d: "–" if d is None else ("yes" if d["success"] else "**no**") + (f", {d['seconds']} s" if d.get("seconds") is not None else "")
     for i in range(1, plan["n"] + 1):
-        s = next((d for d in sim if d["trial"] == i), None)
-        r = next((d for d in real if d["trial"] == i), None)
-        note = "; ".join(x for x in ((r or {}).get("note"), (r or {}).get("error")) if x)
-        out.append(f"| {i} | {described(plan['task'], plan['layouts'][i - 1]) if plan.get('layouts') else '–'} | {mark(s)} | {mark(r)} | {(r or {}).get('program', '–')} | {(r or {}).get('seconds', '–')} | {note} |")
-    return "\n".join(out) + "\n"
+        s, h, r = (next((d for d in got if d["trial"] == i), None) for got in (sim, hard, real))
+        note = "; ".join(x for x in ((r or {}).get("note"), (r or {}).get("error"), *(f"{what}: {d['error']}" for what, d in (("simulation", s), ("harder", h)) if d and d.get("error"))) if x)
+        out.append(f"| {i} | {described(plan['task'], plan['layouts'][i - 1]) if plan.get('layouts') else '–'} | {mark(s)} | {f'{mark(h)} | ' if hard else ''}{mark(r)} | {(r or {}).get('program', '–')} | {note} |")
+    return "\n".join([*out, "", WORDS[0].upper() + WORDS[1:] + "."]) + "\n"
 
 
 def report(a):
@@ -901,6 +938,7 @@ def main():
             s.add_argument("--photo", help="draw on this picture from the overhead camera instead of taking one")
         if name == "sim":
             s.add_argument("--jobs", type=int, default=1, help="this many layouts at the same time (each needs about 2 GB)")
+            s.add_argument("--harder", action="store_true", help="closer to a real arm: weights and friction at random, the photo a bit off, a gripper that tires, a base that gives, stickier joints; recorded on its own")
             s.add_argument("--allow-changes", action="store_true", help="development only")
         if name == "judge":
             s.add_argument("verdict", choices=["yes", "no"])
