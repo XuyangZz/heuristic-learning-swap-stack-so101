@@ -6,6 +6,7 @@ import pytest
 
 from gso101 import hand_eye
 from gso101.camera_cal import PLACES
+from gso101.kinematics import PAN_AXIS_X
 from gso101.wrist import FACE_MM, FINGERS_MM, WristCam
 from sim.rehearse import lay
 
@@ -28,6 +29,9 @@ def test_a_differently_mounted_camera_is_found(bench, lens):
     views = hand_eye.record(robot, say=lambda text: None)
     eye, report = hand_eye.fit(views, robot.env.surface.z)
 
+    # only different heights and leans tell the focal length from the distance: they must really have been taken
+    high, lean = zip(*((p[2], np.degrees(np.arcsin(-(r[:2, 2] @ [np.cos(b), np.sin(b)])))) for p, r, *_ in views for b in [np.arctan2(p[1], p[0] - PAN_AXIS_X)]))
+    assert np.ptp(high) > 35 and np.ptp(lean) > 15, (np.round(high), np.round(lean))
     assert report["error_px"] < 3.0
     assert abs(eye["focal_px"] / lens["focal_px"] - 1) < 0.03
     # focal length and mounting distance partly make up for each other, so also check what the tasks use: where points at

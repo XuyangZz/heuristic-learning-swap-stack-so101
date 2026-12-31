@@ -42,7 +42,7 @@ def record(robot, say=print) -> list[tuple]:
             for turn, lean in itertools.product(TURNS, LEANS):
                 try:
                     q = robot._solve(spot, height, local, bearing + turn, seed_deg=(-bearing, 15, 45, 60, turn), near=True, max_tilt_deg=6.0, lean_deg=lean)
-                    robot._go(robot._hover_path(q, local), tol=2.5)
+                    _reach(robot, q, local)
                 except (Unreachable, SafetyError, SkillError):
                     continue
                 view = _look(robot, say)
@@ -51,6 +51,15 @@ def record(robot, say=print) -> list[tuple]:
         say(f"  {len(views)} useful views so far")
     robot.ready()
     return views
+
+
+def _reach(robot, q, local) -> None:
+    """To exactly this posture: straight there if the way is free, else over the travel height. (Until 2026-12-31 it stopped above the spot, upright and always at the same height. The heights and leans
+    asked for were never taken, and one and the same lens came out with a focal length of 749 one day and 672 another.)"""
+    try:
+        robot._go([q], tol=2.5)
+    except SafetyError:
+        robot._go([*robot._hover_path(q, local), q], tol=2.5)
 
 
 def _look(robot, say=print):
