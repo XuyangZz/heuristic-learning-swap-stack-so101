@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gso101.brain import BrainError, load_key          # noqa: E402
-from gso101.config import ARM, LOCAL_RIG, NOMINAL_CALIBRATION, ROOT, MissingSetting, joint_limits, load_calibration, load_rig, load_yaml, setting          # noqa: E402
+from gso101.config import ARM, LOCAL_RIG, NOMINAL_CALIBRATION, ROOT, MissingSetting, joint_limits, load_calibration, load_rig, load_yaml, setting, sizes_measured          # noqa: E402
 from gso101.real import HardwareProblem, RealBackend, check_ports, in_use, outside_range          # noqa: E402
 
 TRAVEL_DEG = 12.0       # a joint whose calibrated travel differs from a usual SO-101 by more than this is pointed out
@@ -60,7 +60,7 @@ def next_step(task: str, have: dict) -> str:
 
 def gather(rig) -> dict:
     """What can be told from the files alone."""
-    measured = {t: bool(load_yaml(f"config/tasks/{t}.yaml").get("measured", True)) for t in TASKS}
+    measured = {t: sizes_measured(t, load_yaml(f"config/tasks/{t}.yaml"), rig) for t in TASKS}
     path = ROOT / rig["files"]["table"]
     r = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     return {"linux": sys.platform.startswith("linux"), "settings": (ROOT / LOCAL_RIG).exists(), "measured": measured, "table": r,

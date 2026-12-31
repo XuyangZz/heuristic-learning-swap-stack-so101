@@ -30,3 +30,7 @@ cameras:
   wrist:                        # leave this block out if you have no wrist camera: task 1 does not need one
     path: /dev/v4l/by-id/usb-XXXXXXXX-video-index0
     # turned_classifier: true   # only with a camera mount, gripper and rings like the authors' (see config/rig.yaml)
+
+# If your parts have exactly the sizes written in config/tasks/*.yaml, name the tasks here instead of editing those files
+# (the committed code then stays as it is, which scored trials need):
+# measured_tasks: [cube_plate, slot_swap, ring_stack]

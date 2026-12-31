@@ -53,6 +53,12 @@ def load_rig(path: str | Path = "config/rig.yaml", local: bool = True) -> dict:
     return rig
 
 
+def sizes_measured(task_name: str, task: dict, rig: dict) -> bool:
+    """Whether the sizes of this task's objects were measured: measured: true in the task file, or the task named under
+    measured_tasks in rig.local.yaml (when your parts have the very sizes in the file, the committed file can stay as is)."""
+    return bool(task.get("measured", True)) or task_name in rig.get("measured_tasks", [])
+
+
 def sim_rig() -> dict:
     """What the simulator and the tests use, whatever your local files say: the shared settings with the reference
     wrist camera mounted."""

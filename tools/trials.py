@@ -31,7 +31,7 @@ import numpy as np  # noqa: E402
 
 from gso101 import record  # noqa: E402
 from gso101.brain import LocalBrain  # noqa: E402
-from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, table_path  # noqa: E402
+from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, sizes_measured, table_path  # noqa: E402
 from gso101.film import Film  # noqa: E402
 from gso101.kinematics import PAN_AXIS_X, Unreachable, grasp_point  # noqa: E402
 from gso101.motion import Executor, MotionFault  # noqa: E402
@@ -301,7 +301,7 @@ def make_plan(a):
     code = record.code_version()
     if (code["commit"] is None or code["changed"]) and not a.allow_changes:
         raise SystemExit(f"commit the code first (changed: {', '.join(code['changed'] or ['no git repository'])})")
-    if not a.sim and not task.get("measured", True):
+    if not a.sim and not sizes_measured(a.task, task, load_rig()):
         raise SystemExit(f"config/tasks/{a.task}.yaml: measure your objects, then set measured: true")
     robot, table = planning_robot(a.sim)
     seed = secrets.randbelow(10**6) if a.seed is None else a.seed

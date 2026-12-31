@@ -38,3 +38,11 @@ def test_a_run_record_is_written(tmp_path):
     data = record.write(tmp_path / "run", brain=brain, rig={}, task={"name": "cube_plate"}, table=table, trial=3)
     assert json.loads((tmp_path / "run" / "run.json").read_text())["trial"] == 3 == data["trial"]
     assert data["brain"] == "local" and data["calibration"]["overhead_camera"] == "2026-12-29T17:41" and not data["calibration"]["arm"]
+
+
+def test_measured_sizes_can_be_declared_without_touching_the_task_file():
+    from gso101.config import sizes_measured
+
+    assert not sizes_measured("cube_plate", {"measured": False}, {})
+    assert sizes_measured("cube_plate", {"measured": False}, {"measured_tasks": ["cube_plate"]})
+    assert sizes_measured("cube_plate", {"measured": True}, {})

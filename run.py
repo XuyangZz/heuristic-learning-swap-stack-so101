@@ -40,7 +40,7 @@ import cv2
 from gso101 import record
 from gso101.anything_task import GeminiMoveBrain, MoveRunner
 from gso101.brain import BrainError, GeminiBrain, LocalBrain
-from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, table_path
+from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_calibration, load_rig, load_yaml, setting, sim_rig, sizes_measured, table_path
 from gso101.cycles import run_cycles
 from gso101.film import Film
 from gso101.skills import Robot, SkillError
@@ -166,7 +166,7 @@ def main():
         info = arm.info()
         real = info["real"]
         rig = load_rig() if real else sim_rig()
-        if info["real"] and not task.get("measured", True):
+        if info["real"] and not sizes_measured(a.task, task, rig):
             raise SystemExit(f"config/tasks/{a.task}.yaml still has sizes that were not measured. Measure them with calipers, fill them in, then set measured: true")
         if info["real"] and swap and not task["wrist_checked"]:
             task["wrist_sides"] = [1]           # the camera cable has not been checked on the other side yet
