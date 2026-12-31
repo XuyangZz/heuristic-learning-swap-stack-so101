@@ -26,3 +26,6 @@ MUJOCO_LOG.TXT
 
 # trial videos are too large for git: their fingerprints are in the records, publish the files with a release
 results/**/*.mp4
+
+# step-by-step files of simulated trials: the plan, sim.jsonl and report.md are the record
+results/*/sim_*/
