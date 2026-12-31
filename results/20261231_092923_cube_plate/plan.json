@@ -1,0 +1,126 @@
+{
+ "task": "cube_plate",
+ "n": 10,
+ "seed": 725946,
+ "created": "2026-12-31T09:29:23",
+ "commit": "972d04b60b29d7e53ff42a7cca65e34392233d42",
+ "criterion": "The cube ends on the plate with its centre within 35 mm of the plate's centre; nobody touches anything after the start.",
+ "drawing": "spread evenly over all of the desk that the arm reaches and the overhead camera shows: that area cut into 10 pieces of the same size, near and far, from left to right, and one random spot for the cube in each, headings evenly from -45 to 45 degrees with a large and a small one by turns, likewise for the plate, in random order. Whether the program manages it there was not asked",
+ "far_mm": 420.0,
+ "decisions": "fixed rules, no neural network",
+ "drawn_for": "simulation",
+ "calibration": null,
+ "camera": null,
+ "layouts": [
+  {
+   "cube": [
+    310.9,
+    -213.5
+   ],
+   "yaw": 39.4,
+   "plate": [
+    293.7,
+    306.3
+   ]
+  },
+  {
+   "cube": [
+    375.7,
+    -27.6
+   ],
+   "yaw": 41.4,
+   "plate": [
+    192.8,
+    291.7
+   ]
+  },
+  {
+   "cube": [
+    182.5,
+    329.2
+   ],
+   "yaw": 38.8,
+   "plate": [
+    398.1,
+    71.8
+   ]
+  },
+  {
+   "cube": [
+    346.4,
+    216.8
+   ],
+   "yaw": -35.4,
+   "plate": [
+    239.0,
+    -277.9
+   ]
+  },
+  {
+   "cube": [
+    202.5,
+    -356.9
+   ],
+   "yaw": -24.6,
+   "plate": [
+    431.7,
+    -24.6
+   ]
+  },
+  {
+   "cube": [
+    149.0,
+    -179.9
+   ],
+   "yaw": -29.3,
+   "plate": [
+    312.0,
+    -269.6
+   ]
+  },
+  {
+   "cube": [
+    58.0,
+    -151.7
+   ],
+   "yaw": 13.4,
+   "plate": [
+    303.7,
+    -171.3
+   ]
+  },
+  {
+   "cube": [
+    331.4,
+    68.6
+   ],
+   "yaw": -13.5,
+   "plate": [
+    150.2,
+    -205.7
+   ]
+  },
+  {
+   "cube": [
+    286.9,
+    -49.0
+   ],
+   "yaw": -1.9,
+   "plate": [
+    334.6,
+    123.4
+   ]
+  },
+  {
+   "cube": [
+    252.4,
+    193.7
+   ],
+   "yaw": 40.4,
+   "plate": [
+    119.0,
+    -272.4
+   ]
+  }
+ ]
+}
