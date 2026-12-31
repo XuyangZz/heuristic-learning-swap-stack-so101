@@ -351,11 +351,11 @@ class StackRunner(Runner):
         except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
             self.say(f"  could not measure: {exc}")
             return False
-        found = aim.solve(marks, stretch="far" not in self.robot.table.report)
+        found = aim.solve(marks)
         if self.folder:
             (self.folder / "aim.json").write_text(json.dumps({"marks": marks, "found": found, "falls": self.hand.falls, "correction_before": self.robot.cam.correction.tolist()}, ensure_ascii=False, indent=1), encoding="utf-8")
         (x, y), good = found["shift_mm"], found["used"] >= 4
-        self.say(f"  photo overall off by {x:+.1f} mm forward and {y:+.1f} mm left, turned {found['turn_deg']:+.2f} degrees, stretched left-right {100 * found['stretch']:+.1f}%; {found['used']} measurements agree, worst remaining error {found['left_mm']:.1f} mm" + ("" if good else ". Too few measurements agree; the calibration is unchanged"))
+        self.say(f"  photo overall off by {x:+.1f} mm forward and {y:+.1f} mm left, turned {found['turn_deg']:+.2f} degrees; {found['used']} measurements agree, worst remaining error {found['left_mm']:.1f} mm" + ("" if good else ". Too few measurements agree; the calibration is unchanged"))
         if good:
             aim.correct(self.robot.cam, found)
         return good

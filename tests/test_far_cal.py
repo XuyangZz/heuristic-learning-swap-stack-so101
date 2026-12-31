@@ -7,6 +7,7 @@ import pytest
 
 import tools.calibrate as tool
 from gso101 import aim, far_cal
+from gso101.config import ROOT
 from gso101.kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, grasp_point
 from gso101.safety import Surface
 from gso101.skills import LEANS, Robot, SkillError
@@ -242,13 +243,17 @@ def test_only_with_the_reach_set_and_the_arm_calibrated(bench, monkeypatch, tmp_
         tool.far(rig, "cube_plate")
 
 
-def test_afterwards_aim_only_shifts_and_turns():
-    """From a few places near the arm a stretch is guesswork, and out there the scale has been measured."""
+def test_aim_only_shifts_and_turns():
+    """A ring slides outwards as the fingers open: that must not be taken for a stretched photo. On 2026-12-30 it was, and far out photo and hand were then 14 mm apart."""
     marks = []
     for i, (x, y) in enumerate([(180, 60), (250, -70), (220, 110), (270, 10), (190, -40), (240, 60)]):
         a = np.radians(60.0 * (i % 2) + np.degrees(np.arctan2(y, x - PAN_AXIS_X)))
         marks.append({"hand_mm": [x, y], "seen_mm": [x + 3.0, 1.03 * y - 2.0], "grip": [np.cos(a), np.sin(a)]})
-    assert abs(aim.solve(marks)["stretch"]) > 0.015 and abs(aim.solve(marks, stretch=False)["stretch"]) < 1e-4
+    camera = Table.load(ROOT / "tests" / "data" / "real_table.json").camera
+    wide = lambda: float(np.linalg.norm(np.subtract(camera.to_robot((380.0, 150.0)), camera.to_robot((380.0, -150.0)))))
+    was, found = wide(), aim.solve(marks)
+    aim.correct(camera, found)
+    assert "stretch" not in found and found["used"] >= 4 and abs(wide() - was) < 0.3, "the photo keeps its scale"
 
 
 def test_hot_servos_get_a_rest(bench, monkeypatch):

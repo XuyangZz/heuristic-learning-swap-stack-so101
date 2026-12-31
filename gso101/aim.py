@@ -19,10 +19,9 @@ from .skills import SkillError
 
 TURNS = (0.0, 60.0)         # wrist rotations used in turn for gripping. Turned far the other way, the wrist camera cable is too short
 ENOUGH = 6                  # if a grip misses half way and this many measurements are in, that is enough; no need to start over
-COUNT = 9                   # how many placements. Four things are measured (front-back, left-right, rotation, left-right scale), so more help
+COUNT = 9                   # how many placements. Three things are measured (front-back, left-right, rotation), so more help
 NOISE = 0.5                 # error of each measurement, mm
 SPIN = 0.5                  # roughly how many degrees the base may have turned
-STRETCH = 0.03              # roughly how far off the left-right scale of the photo may be; it shows more off-centre: 2.6% on 2026-12-26, i.e. 4 mm with ring on one side and post on the other
 APART = 28.0                # put it at least this many mm from the edges of other things; closer and they merge in the photo
 
 
@@ -95,30 +94,29 @@ def measure(hand, say=print) -> list[dict]:
     return marks
 
 
-def solve(marks: list[dict], stretch: bool = True) -> dict:
-    """How much the photo is shifted (mm), rotated (degrees) and stretched left-right (ratio) against the hand overall. A measurement that disagrees with the rest is automatically down-weighted.
+def solve(marks: list[dict]) -> dict:
+    """How much the photo is shifted (mm) and rotated (degrees) against the hand overall, which is what a bump does. A measurement that disagrees with the rest is automatically down-weighted.
 
-    stretch False: only shift and rotation, which is what a bump does. For when the scale has been measured over the whole reach already (tools/calibrate.py far):
-    judged from a few places near the arm, a stretch of 4 % was a mistake of 12 mm at 40 cm (2026-12-30)."""
+    It used to look for a left-right stretch of the photo as well. A ring slides a little as the fingers open, and that was taken for one: -1.6, 0.3, 0.6 and 4.0 % on four occasions with the
+    same camera. The 4 % of 2026-12-30 put the photo 7.2 mm off on average, 13.8 at most, in six places where the arm then really put the cube; without it 2.7 and 4.9."""
     at, seen, grip = (np.array([m[k] for m in marks], float) for k in ("hand_mm", "seen_mm", "grip"))
     middle, off = seen.mean(0), ((seen - at) * grip).sum(1)
     side = np.c_[-(seen - middle)[:, 1], (seen - middle)[:, 0]]             # where each point moves for a small rotation
-    rows, weight = np.c_[grip, (side * grip).sum(1), (seen - middle)[:, 1] * grip[:, 1]], np.ones(len(marks))
+    rows, weight = np.c_[grip, (side * grip).sum(1)], np.ones(len(marks))
     for _ in range(30):
         w = np.sqrt(weight)[:, None]
-        a = np.vstack([rows * w, [0, 0, NOISE / np.radians(SPIN), 0], [0, 0, 0, NOISE / (STRETCH if stretch else 1e-6)]])
-        found = np.linalg.lstsq(a, np.r_[off * w[:, 0], 0.0, 0.0], rcond=None)[0]
+        found = np.linalg.lstsq(np.vstack([rows * w, [0, 0, NOISE / np.radians(SPIN)]]), np.r_[off * w[:, 0], 0.0], rcond=None)[0]
         left = np.abs(rows @ found - off)
         weight = 1 / (1 + (left / NOISE)**2)
     good = left < 3 * NOISE
-    return {"shift_mm": np.round(found[:2], 2).tolist(), "turn_deg": round(float(np.degrees(found[2])), 2), "stretch": round(float(found[3]), 4), "middle_mm": np.round(middle, 1).tolist(),
+    return {"shift_mm": np.round(found[:2], 2).tolist(), "turn_deg": round(float(np.degrees(found[2])), 2), "middle_mm": np.round(middle, 1).tolist(),
             "left_mm": round(float(left[good].max(initial=0.0)), 2), "used": int(good.sum())}
 
 
 def correct(camera, found: dict) -> None:
     """Remove the measured overall offset from the photo conversion. camera is the TableCamera of the calibration."""
     (x, y), a, c = found["shift_mm"], np.radians(found["turn_deg"]), camera.correction
-    back = np.array([[1.0, a], [-a, 1.0 - found.get("stretch", 0.0)]])       # turn back by the same small angle, and scale left-right back
+    back = np.array([[1.0, a], [-a, 1.0]])                                   # turn back by the same small angle
     middle = np.array(found["middle_mm"])
     c[:, 2] = back @ (c[:, 2] - middle) + middle - [x, y]
     c[:, :2] = back @ c[:, :2]

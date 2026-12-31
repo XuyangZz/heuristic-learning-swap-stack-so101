@@ -583,11 +583,11 @@ def test_measures_how_far_the_photo_is_off(rings_bench, rings_task, tmp_path):
     assert not robot.holding and not run.hand.look()[1].note                     # all three objects are still standing after the measurement
 
 
-def test_aim_corrects_a_stretched_photo(rings_bench):
-    """When the left-right scale of the photo is slightly off, the error grows towards the sides, and shifting and rotating alone cannot fix it."""
+def test_aim_corrects_a_shifted_and_turned_photo(rings_bench):
+    """What a bump does: the error grows towards the sides."""
     _, robot, _ = rings_bench()
     rng, true, marks, c = np.random.default_rng(1), robot.cam.correction.copy(), [], robot.cam.correction
-    e = np.array([[0.004, -0.015], [0.015, 0.026]])                              # photo = truth + shift + rotation + left-right stretch
+    e = np.array([[0.0, -0.02], [0.02, 0.0]])                                    # photo = truth + shift + rotation
     c[:, 2], c[:, :2] = (np.eye(2) + e) @ (c[:, 2] - [220, 0]) + [220.8, 2.0], (np.eye(2) + e) @ c[:, :2]
     for i, xy in enumerate([(180, 90), (240, -100), (215, 125), (270, 10), (190, -110), (240, 60)]):
         a = np.radians(60.0 * (i % 2) + np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)))

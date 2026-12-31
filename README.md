@@ -51,9 +51,12 @@ Known gaps:
 - **Regripping a ring that was just set down can miss**: it slides several mm as the fingers open and is then gripped
   where it was put.
 - **Photo and arm can differ by several mm** (6 mm on one side of the desk the first evening), enough to miss a grip.
-  `tools/check_wrist.py` shows it and `--practice aim` corrects it (on the arm: 0.8 mm left afterwards). `aim` is made for
-  the rings, though: on the authors' arm it left the slot box of task 2 off by 4 to 6 mm. Task 2 makes up for that with a look
-  of the wrist camera before gripping, so calibrate that camera; if it has none or was knocked, it tries a little to each side.
+  `tools/check_wrist.py` shows it, `--practice aim` corrects a shift and a turn of the whole picture. Task 2 also looks with the
+  wrist camera before gripping, so calibrate that camera; if it has none or was knocked, it tries a little to each side.
+- **`aim` made things worse until now.** It also corrected a left-right stretch of the photo that was not there: a ring slides a
+  little as the fingers open. On the authors' arm that put the box of task 2 off by 4 to 6 mm, and the cube by 14 mm far out. It no
+  longer does; on the same measurements photo and hand are then 2.7 mm apart on average in six places, 4.9 at most (with the
+  stretch 7.2 and 13.8). Not run again on the arm since.
 - **Tall things in the overhead photo.** Sheets lying flat cannot pin down the lens centre; it came out 31 px off, and a
   correct stack on the post is read as "wrong order" (both evenings). A camera calibrated by the arm itself
   (`tools/self_calibrate.py`) gets it right in 39 of the 46 photos we have of such a stack, the sheets' calibration in none.
@@ -647,7 +650,7 @@ What to know:
   afterwards. `anything` keeps to the upright range.
 - The slot box may be turned by any angle. If it lies crosswise far out, the fingertips first push one end of it to turn it.
   Towing slides the box, the bar and the post along the desk at 3 to 4 cm/s: the way in must be free, and the mat flat.
-- What the calibration brings, in 9 simulated rigs with the photo stretched by 3 to 4 % as on the authors' desk: photo
+- What the calibration brings, in 9 simulated rigs with the photo stretched by 3 to 4 %, as `aim` had left it on the authors' desk: photo
   and arm 5 to 8 mm apart beyond 33 cm before, 1 to 3 mm after. In 45 layouts of task 1 the cube landed 4.5 mm from the
   middle of the plate instead of 8.5, and no grip missed (8 did before). The 4 rigs without that error were left as they
   were.
