@@ -45,7 +45,9 @@ HOT, COOL = 52.0, 46.0          # degrees C: fold up and wait at the first, go o
 NOISE = 1.2                     # mm: how well one placement is measured
 # mm: how far letting go may shift the cube: upright, along the closing direction; leaning, along it; leaning, away from the arm; the same per mm that it drops
 SLIPS = np.array([2.0, 2.0, 0.5, 1.0])
-ANCHOR_MM, ANCHORED = (250.0, 0.0), 0.4         # mm: here the near calibration is right to about this much
+# mm: here the near calibration is right to about this much. The arm's own (tools/self_calibrate.py) is some 3 mm off on the real arm, and so is any after a small bump; taken as
+# right to 0.4, such a 3 mm stayed in, near and far (2 to 5 mm in 8 simulated rigs); like this 1 mm is left
+ANCHOR_MM, ANCHORED = (250.0, 0.0), 2.5
 SIZE = np.array([10.0, 8.0, 8.0, 6.0, 6.0, 6.0])        # mm: roughly how big each term of the correction may be, see table.smooth
 WORST = 25.0                    # mm: a correction bigger than this anywhere in reach means something else is wrong
 HELPS = 0.75                    # the correction must bring the error down at least to this part of what it was

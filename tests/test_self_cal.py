@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import tools.self_calibrate as tool
-from gso101 import outline, self_cal
+from gso101 import far_cal, outline, self_cal
 from gso101.camera_cal import rough_camera
 from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_yaml
 from gso101.kinematics import PAN_AXIS_X, Kinematics, grasp_point
@@ -222,3 +222,17 @@ def test_a_stack_is_read_right(rig):
     sheet, own = (look_at_parts(Scene(image, Table.load(REAL / f"stack_{k}_table.json").camera, {**rig, "arm_shadow_mm": hidden}), parts) for k in ("sheet", "self"))
     assert tuple(own.on) == ("flat", "tall") and not own.note, own
     assert tuple(sheet.on) != ("flat", "tall"), "if this one is read right too, the test no longer shows anything"
+
+
+def test_the_far_calibration_puts_right_what_this_one_leaves(rig, tmp_path):
+    """On the real arm this calibration is some 3 mm off (24 and 31 December). The far one, made on top of it, must put that
+    right everywhere and not take the near part for exact. Touches and placements recorded in simulation."""
+    raw = json.loads((REAL / "far_after.json").read_text())
+    (tmp_path / "table.json").write_text(json.dumps(raw["table"]))
+    for shift in ((0.0, 0.0), (3.0, -2.0), (-3.0, 2.0)):
+        table = Table.load(tmp_path / "table.json")
+        table.camera.correction[:, 2] += shift
+        said = far_cal.apply(table, limits(rig), raw["touches"], raw["places"])
+        kin, local = Kinematics(outline.ANY_ANGLE, zero_deg=table.zero), grasp_point(0.0)
+        off = [np.hypot(*(table.camera.to_robot(p["seen"]) - p["xy"] - (kin.point(p["joints"], local)[:2] - p["really"][:2]))) for p in raw["probes"]]
+        assert np.mean(off) < 1.5 and max(off) < 2.5, (shift, said, np.round(off, 1))
