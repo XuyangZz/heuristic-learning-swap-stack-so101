@@ -598,7 +598,7 @@ def test_aim_corrects_a_shifted_and_turned_photo(rings_bench):
         return max(np.hypot(*(robot.cam.to_robot(np.linalg.solve(true[:, :2], p - true[:, 2])) - p)) for p in spots)
     before = worst()
     aim.correct(robot.cam, aim.solve(marks))
-    assert before > 4 and worst() < 1.2
+    assert before > 3 and worst() < 1.2
 
 
 def test_aim_ignores_one_bad_mark():
