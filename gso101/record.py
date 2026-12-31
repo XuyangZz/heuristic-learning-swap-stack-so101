@@ -31,6 +31,27 @@ def code_version(root: Path = ROOT) -> dict:
     return {"commit": head.stdout.strip(), "changed": [f for f in files if not f.startswith(RECORDS)]}
 
 
+def _git(root: Path, *args) -> str | None:
+    try:
+        out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return None if out.returncode else out.stdout
+
+
+def changed_since(commit: str, root: Path = ROOT) -> list[str] | None:
+    """Files of the code (records aside) that are not as they were in commit; None if that cannot be told."""
+    diff = _git(root, "diff", "--name-only", commit, "--", ".", f":(exclude){RECORDS}")
+    new = _git(root, "ls-files", "--others", "--exclude-standard", "--", ".", f":(exclude){RECORDS}")
+    return None if diff is None or new is None else sorted({*diff.split(), *new.split()})
+
+
+def committed(path, root: Path = ROOT) -> bool:
+    """Whether the file is in the history exactly as it is now: what makes a test plan fixed in advance."""
+    path = str(Path(path).resolve())
+    return bool(_git(root, "log", "-1", "--format=%H", "--", path)) and _git(root, "status", "--porcelain", "--", path) == ""
+
+
 def public(value):
     """The settings without device paths and serial ports."""
     if isinstance(value, dict):

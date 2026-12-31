@@ -69,6 +69,10 @@ def measure(hand, say=print) -> list[dict]:
     name, marks, turns = hand.parts.order[0], [], {True: 0, False: 0}
     first = _turns_at(hand, view, name, view.rings[name])
     if not first:
+        try:
+            hand.reach_down(name, view.rings[name], 0.0)
+        except (Unreachable, SafetyError) as exc:
+            raise SkillError("reach", f"the arm cannot get to {hand.parts.names[name]}; please move it closer to the arm's base ({exc})") from exc
         raise SkillError("crowded", f"no room for the fingers next to {hand.parts.names[name]}; please move it more than 5 cm away from other things")
     for i, xy in enumerate(places(hand, view, name)):
         left = bool(xy[1] > 0)                                      # left and right halves alternate their angles separately, else one side would only get in-out and the other only left-right

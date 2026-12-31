@@ -206,4 +206,5 @@ def apply_all(table, limits_deg, touches, places):
     table.report.update({"zero_deg": [round(v, 2) for v in table.zero], "camera_shift": [round(v, 2) for v in r["camera_shift"]],
                          "table_z_mm": round(r["table_z_mm"], 2), "touch_error_mm": r["touch_error_mm"],
                          "place_error_mm": r["place_error_mm"], "correction": cam.meta["correction"]})
+    table.report.get("wrist", {}).pop("offset_mm", None)          # measured against the old photo conversion
     return table.report

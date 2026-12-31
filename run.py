@@ -195,6 +195,7 @@ def save_table(robot):
     path = table_path(robot.rig, robot.arm.info()["real"])
     old = path.with_suffix(f".{datetime.now():%Y%m%d_%H%M%S}_before_aim.json")
     shutil.copy2(path, old)
+    robot.table.report.get("wrist", {}).pop("offset_mm", None)          # measured against the old photo conversion
     robot.table.save(path)
     print(f"  calibration updated, the old one saved as {old.name}")
 

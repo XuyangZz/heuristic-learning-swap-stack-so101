@@ -85,7 +85,8 @@ HELD = 4.5                  # a reading less than this many mm under the ring wi
 TOO_HOT = 55                # if the servos get this hot while trying one ring, stop trying for now
 ROUNDS = 10                 # if not on, retry in place above the post, at most this many times
 SURE, NEARBY = 0.6, 9.0     # trust the wrist picture only if the outline matches this well and is within NEARBY mm of where the photo said
-AGREE, CROWD = 6.0, 50.0    # before grabbing, move to the wrist camera's position only if within AGREE mm of the photo's; with other things within CROWD mm, half that
+AGREE, CROWD = 6.0, 50.0    # before grabbing, move to the wrist camera's position only if within AGREE mm of the photo's (or of what that camera usually reads, see _over); with other things within CROWD mm, half that
+MAKE_UP, SQUARE = 2.0, 2.0  # mm. Aim at most MAKE_UP past the ring to make up for stiff joints; before closing, turn the pan if the hand is more than SQUARE to one side
 SPOT_ON = 0.8               # once aimed, go down only when the hand (by joint readings) is this close (mm) to where it should be. Stiff joints often stop 1 degree off: 3 mm at 200 mm
 TIGHT = (0.4,)              # regrip once when the scoop reaches here (0-1): about a second before touching the post; the gripper holds full force only 1.6 s, see motion.Executor.regrip
 SCOOP = 14.0                # the scoop is fast and the measured force noisy; the limit is relaxed to this
@@ -692,6 +693,7 @@ class Stacker:
         self._glide(down, 0.8, mind=(ring.height,))
         height = robot.env.heights(self._q(), ring.outer)[1]
         if height < tip + 5:
+            self._square_up(xy, wide)
             self.arm.grip(0.0, 0.5)
         gap = robot._gap()
         if height > tip + 5 or not ring.outer - 4 < gap < ring.outer + 6:
@@ -708,13 +710,17 @@ class Stacker:
         expect = self.expect
         if expect is not None and self._glance() is False:
             raise SkillError("not_on", f"{', '.join(self.parts.names[n] for n in expect)} not actually on the post")
-        wide, seen = grasp_point(ring.outer, self.feel["reach_mm"]), self._see(self.parts.loose(name), xy)
+        # tools/check_wrist.py measures how far the wrist camera usually reads from the photo: a reading that fits that is as good as one that fits the photo
+        usual = np.asarray(robot.table.report.get("wrist", {}).get("offset_mm", (0.0, 0.0)), float)
+        wide, seen = grasp_point(ring.outer, self.feel["reach_mm"]), self._see(self.parts.loose(name), xy + usual)
         # next to another white thing the outlines join and the wrist picture can be mm off (7 mm on 2026-12-27, squeezing the ring away): if far from the photo, trust the photo
         near = min([float(np.hypot(*(np.asarray(p, float)[:2] - xy))) for p in [*self._known(), *(p for p, _ in self._strangers())] if np.hypot(*(np.asarray(p, float)[:2] - xy)) > 6] or [99.0])
-        spot = np.asarray(xy, float) if seen is None or np.hypot(*(seen - xy)) > (AGREE if near > CROWD else AGREE / 2) else seen
+        fits = seen is not None and min(np.hypot(*(seen - xy)), np.hypot(*(seen - xy - usual))) <= (AGREE if near > CROWD else AGREE / 2)
+        spot = seen if fits else np.asarray(xy, float)
         try:
             self._home_in(spot, robot.travel, wide, 0.0, turn)
-            line = self._to_grip(name, robot._ref()[:5], spot + self._short(spot, wide), turn)
+            # a joint that stopped short now may go all the way with the next command: make up only a little, _square_up does the rest
+            line = self._to_grip(name, robot._ref()[:5], spot + np.clip(self._short(spot, wide), -MAKE_UP, MAKE_UP), turn)
             robot.env.check(densify(np.vstack([robot._ref()[:5], *line])), ring.outer + 2 * self.feel["reach_mm"])
             return spot, line
         except (Unreachable, SafetyError):                          # if it cannot move there, go as before
@@ -737,6 +743,26 @@ class Stacker:
     def _short(self, xy, local) -> np.ndarray:
         """How far (mm) the point local of the hand still is from xy, by the joint readings."""
         return np.asarray(xy, float)[:2] - self.kin.point(self._q(), local)[:2]
+
+    def _square_up(self, xy, local) -> None:
+        """Just before closing: if the joint readings put the hand to one side of the ring, turn the shoulder pan until it is not.
+
+        The pan joint carries no weight, so friction can leave it a degree to either side, 4 mm at 240 mm: enough for the narrow
+        fingertips to catch the ring off centre and flick it out. Turning the pan moves the open fingers sideways, at the same height."""
+        axis = np.array([PAN_AXIS_X, 0.0])
+        want = np.asarray(xy, float)[:2] - axis
+        for _ in range(3):
+            here = self.kin.point(self._q(), local)[:2] - axis
+            left = float(np.degrees(np.arctan2(want[1], want[0]) - np.arctan2(here[1], here[0])))         # pan is minus the bearing
+            side = abs(np.radians(left)) * np.hypot(*want)
+            if side < SQUARE or side > self.feel["reach_mm"]:          # near enough; or so far off that moving now could push the ring
+                return
+            q = self.robot._ref()[:5].copy()
+            q[0] -= np.clip(left, -1.5, 1.5)                            # asked on top of the last command, so friction gives way
+            try:
+                self._glide([q], 0.3)
+            except SafetyError:
+                return
 
     def _home_in(self, xy, height, local, lean: float = 0.0, turn=None) -> float:
         """Really bring the point local of the hand to height above xy, see _settle_on. Returns the remaining error in mm."""

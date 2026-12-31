@@ -14,7 +14,7 @@ from gso101 import aim, checks
 from gso101.brain import BrainError, GeminiBrain
 from gso101.cycles import cool_down, cycle, free_hand, run_cycles
 from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, sim_rig, load_yaml
-from gso101.kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, Unreachable
+from gso101.kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, Unreachable, grasp_point
 from gso101.motion import MoveResult
 from gso101.rings import Parts, PartsView, hole_depth, look_at_parts, merged, not_mat
 from gso101.skills import Robot, SkillError
@@ -1771,3 +1771,57 @@ def test_a_ring_set_down_to_level_is_not_carried_back(rings_bench, monkeypatch):
     monkeypatch.setattr(Stacker, "hang", once)
     done = hand.stack(hand.look()[1], "flat")
     assert picks == ["flat", "flat"] and not backs and done["tries"] == 2 and world.stacked() == ["flat"], (picks, backs)
+
+
+def _sideways_at_closing(world, hand, monkeypatch):
+    """Pick the flat ring; return how far (mm) across the jaws the hand was from the ring's true centre when they closed."""
+    truth = np.array(hand.robot.cam.to_robot(world.where("flat")[:2]))
+    off, grip, ring = [], hand.arm.grip, hand.parts.rings["flat"]
+
+    def close(pct, *a):
+        if pct == 0.0 and not off:
+            q = hand._q()
+            jaws = hand.kin.pose(q)[1][:2, 0] / np.linalg.norm(hand.kin.pose(q)[1][:2, 0])
+            here = hand.kin.point(q, grasp_point(ring.outer, hand.feel["reach_mm"]))[:2] - truth
+            off.append(float(abs(here[0] * jaws[1] - here[1] * jaws[0])))
+        return grip(pct, *a)
+
+    view = hand.look()[1]
+    monkeypatch.setattr(hand.arm, "grip", close)
+    hand.pick("flat", view.rings["flat"])
+    return off[0]
+
+
+def test_a_hover_reading_to_one_side_does_not_shift_the_grip(rings_bench, monkeypatch):
+    """Real arm, 2026-12-30: above the ring the pan read 4.8 mm short, that much was added to the way down, the next command went all the way, and the narrow fingertips flicked the flat ring out."""
+    world, _, hand = rings_bench()
+    monkeypatch.setattr(Stacker, "_short", lambda self, xy, local: self._out(xy)[1] * 6.0)
+    assert _sideways_at_closing(world, hand, monkeypatch) < 2.5 and hand.robot.holding
+
+
+def test_the_pan_is_turned_back_before_closing(rings_bench, monkeypatch):
+    """Whatever left the hand 5 mm to one side at the bottom (a sticking pan), it is put right before the fingers close."""
+    world, _, hand = rings_bench()
+    to_grip = Stacker._to_grip
+    monkeypatch.setattr(Stacker, "_to_grip", lambda self, name, start, xy, turn: to_grip(self, name, start, np.asarray(xy, float)[:2] + self._out(xy)[1] * 5.0, turn))
+    assert _sideways_at_closing(world, hand, monkeypatch) < 2.5 and hand.robot.holding
+
+
+def test_a_wrist_reading_that_fits_the_measured_offset_is_used(rings_bench, monkeypatch):
+    """Real arm, 2026-12-30: the overhead photo was 6.3 mm off (tools/check_wrist.py had said so), so the wrist camera, which was right, disagreed by more than AGREE and was ignored."""
+    world, robot, hand = rings_bench()
+    truth = np.array(robot.cam.to_robot(world.where("flat")[:2]))
+    robot.cam.correction[:, 2] -= (5.0, 5.0)                        # the photo now reads everything 7 mm short and to the right
+    robot.table.report["wrist"] = {"offset_mm": [5.0, 5.0]}
+    seen = hand.look()[1].rings["flat"]
+    assert np.hypot(*(seen - truth)) > 6.0
+    off, grip, ring = [], hand.arm.grip, hand.parts.rings["flat"]
+
+    def close(pct, *a):
+        if pct == 0.0 and not off:
+            off.append(float(np.linalg.norm(hand.kin.point(hand._q(), grasp_point(ring.outer, hand.feel["reach_mm"]))[:2] - truth)))
+        return grip(pct, *a)
+
+    monkeypatch.setattr(hand.arm, "grip", close)
+    hand.pick("flat", seen)
+    assert off[0] < 4.0 and hand.robot.holding
