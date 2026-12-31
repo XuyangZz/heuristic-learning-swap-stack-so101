@@ -1,0 +1,156 @@
+{
+ "task": "ring_stack",
+ "n": 10,
+ "seed": 943066,
+ "created": "2026-12-31T04:56:16",
+ "commit": "eea77167f3f505ddc6acf02252da67673fb6fa32",
+ "criterion": "Both rings are on the post, the flat one below the tall one, both fully down, the post standing; nobody touches anything after the start.",
+ "drawing": "spread evenly over all of the desk that the arm reaches and the overhead camera shows: that area cut into 10 pieces of the same size, near and far, from left to right, and one random spot for the post in each, likewise for each ring, in random order. Whether the program manages it there was not asked",
+ "far_mm": 420.0,
+ "decisions": "fixed rules, no neural network",
+ "drawn_for": "simulation",
+ "calibration": null,
+ "camera": null,
+ "layouts": [
+  {
+   "peg": [
+    307.1,
+    155.4
+   ],
+   "flat": [
+    331.5,
+    -20.2
+   ],
+   "tall": [
+    234.9,
+    -210.6
+   ]
+  },
+  {
+   "peg": [
+    355.3,
+    -240.8
+   ],
+   "flat": [
+    164.7,
+    193.6
+   ],
+   "tall": [
+    395.6,
+    -19.3
+   ]
+  },
+  {
+   "peg": [
+    204.1,
+    136.3
+   ],
+   "flat": [
+    375.8,
+    184.3
+   ],
+   "tall": [
+    143.0,
+    316.0
+   ]
+  },
+  {
+   "peg": [
+    155.8,
+    -327.2
+   ],
+   "flat": [
+    359.4,
+    -163.7
+   ],
+   "tall": [
+    39.6,
+    -340.7
+   ]
+  },
+  {
+   "peg": [
+    161.5,
+    368.6
+   ],
+   "flat": [
+    434.9,
+    11.6
+   ],
+   "tall": [
+    381.4,
+    109.1
+   ]
+  },
+  {
+   "peg": [
+    384.9,
+    -54.7
+   ],
+   "flat": [
+    228.1,
+    117.3
+   ],
+   "tall": [
+    250.0,
+    205.6
+   ]
+  },
+  {
+   "peg": [
+    73.9,
+    -291.9
+   ],
+   "flat": [
+    180.1,
+    -200.4
+   ],
+   "tall": [
+    235.6,
+    73.7
+   ]
+  },
+  {
+   "peg": [
+    257.7,
+    -208.6
+   ],
+   "flat": [
+    249.0,
+    291.1
+   ],
+   "tall": [
+    361.1,
+    -145.7
+   ]
+  },
+  {
+   "peg": [
+    320.1,
+    -5.8
+   ],
+   "flat": [
+    53.6,
+    -284.2
+   ],
+   "tall": [
+    273.2,
+    -83.3
+   ]
+  },
+  {
+   "peg": [
+    214.1,
+    -100.0
+   ],
+   "flat": [
+    232.2,
+    -311.0
+   ],
+   "tall": [
+    111.4,
+    -211.6
+   ]
+  }
+ ]
+}

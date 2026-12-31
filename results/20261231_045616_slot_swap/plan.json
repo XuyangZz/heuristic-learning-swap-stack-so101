@@ -1,0 +1,96 @@
+{
+ "task": "slot_swap",
+ "n": 10,
+ "seed": 947774,
+ "created": "2026-12-31T04:56:16",
+ "commit": "eea77167f3f505ddc6acf02252da67673fb6fa32",
+ "criterion": "The bar stands fully down in the other slot and the box stands flat on the desk; nobody touches anything after the start.",
+ "drawing": "spread evenly over all of the desk that the arm reaches and the overhead camera shows: that area cut into 10 pieces of the same size, near and far, from left to right, and one random spot for the box in each, headings evenly from -90 to 90 degrees with a large and a small one by turns, in random order. Whether the program manages it there was not asked",
+ "far_mm": 420.0,
+ "decisions": "fixed rules, no neural network",
+ "drawn_for": "simulation",
+ "calibration": null,
+ "camera": null,
+ "layouts": [
+  {
+   "box": [
+    76.6,
+    -377.5
+   ],
+   "yaw": -33.6,
+   "bar": "left"
+  },
+  {
+   "box": [
+    340.4,
+    119.3
+   ],
+   "yaw": -21.1,
+   "bar": "right"
+  },
+  {
+   "box": [
+    117.6,
+    -153.0
+   ],
+   "yaw": -91.5,
+   "bar": "right"
+  },
+  {
+   "box": [
+    257.4,
+    309.7
+   ],
+   "yaw": -17.0,
+   "bar": "left"
+  },
+  {
+   "box": [
+    282.0,
+    22.5
+   ],
+   "yaw": 74.5,
+   "bar": "left"
+  },
+  {
+   "box": [
+    147.5,
+    271.4
+   ],
+   "yaw": 101.5,
+   "bar": "left"
+  },
+  {
+   "box": [
+    387.9,
+    38.7
+   ],
+   "yaw": 86.0,
+   "bar": "right"
+  },
+  {
+   "box": [
+    198.5,
+    -168.8
+   ],
+   "yaw": -136.0,
+   "bar": "right"
+  },
+  {
+   "box": [
+    399.8,
+    -164.6
+   ],
+   "yaw": -28.5,
+   "bar": "right"
+  },
+  {
+   "box": [
+    297.4,
+    -149.3
+   ],
+   "yaw": -28.3,
+   "bar": "left"
+  }
+ ]
+}
