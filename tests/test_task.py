@@ -309,6 +309,22 @@ def test_the_shoulder_alone_lifts_the_leaning_hand_only_far_out(bench, task, mon
         assert along < (3 if steps else 22) and len(robot._up(down[-1], _spot(r, 10), local, 29.0, lean)) == len(down)
 
 
+def test_far_out_a_turned_cube_is_taken_near_one_of_its_faces(bench, monkeypatch):
+    """The slanting fingertips were taken to be lower than they are, so far out only straight across counted as possible, and a cube turned 45 degrees was held by its corners."""
+    from gso101.kinematics import grasp_point
+    _, robot = bench
+    _reaching_far(monkeypatch, robot)
+    for r, b, turned in ((330, 40, -40), (360, 0, 45), (385, -51, 36), (398, 60, -45), (398, 0, 20)):
+        face = b + 90.0 + turned
+        for lean in (30.0, 45.0, 60.0):
+            found = robot._posture(np.array(_spot(r, b)), 9.0, grasp_point(29, 8.0), [face, face + 90], lean, 45.0, False, 29.0, around=True)
+            if found:
+                break
+        hover, down, height, skew, more = found
+        assert abs((skew - turned + 45) % 90 - 45) <= 20.5, (r, b, turned, skew)
+        assert robot.env.heights(down[-1], 45.0 + 2 * more)[1] > 3.8 and abs(more - 7.0 * np.sin(np.radians(abs(skew)))) < 0.1
+
+
 def test_a_box_is_put_down_at_nearly_the_lean_it_was_taken_with(bench, monkeypatch):
     _, robot = bench
     _reaching_far(monkeypatch, robot)

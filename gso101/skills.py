@@ -44,6 +44,8 @@ FAR_TOUCH = 62.0, 7.0, 35.0                 # touching far out: from this high (
                                             # deeper (mm), because it stays 3-4 degrees behind, which is 25 mm at the fingertip. The force behind it is as small as near the arm
 LEANS = (0.0, 15.0, 30.0, 45.0, 60.0, 70.0)  # degrees the hand may lean outwards to reach farther, tried in this order (only with workspace.far_mm set)
 SWING_MM = 22.0             # leaning, the shoulder alone lifts the hand only if that carries the fingers less than this along the desk: from about 24 cm outwards
+SLIDE_MM = 7.0              # so much the fingers still come in towards the arm between the top of a 3 cm thing and its foot when the shoulder alone lowers the leaning hand
+LOW_TIP_MM = 4.0            # the lower fingertip stays this far above the desk when the hand leans
 SQUARING = 3                # how often the fingers close again on a cube they hold askew
 LEAN_STEP = 30.0                            # putting down may lean this much more or less than picking up did: let go just above the table, the thing settles flat
 ACROSS = 45.0                               # leaning, fingers closing off straight across the arm end up one higher than the other: up to this far off, the grip is
@@ -444,11 +446,13 @@ class Robot:
     def _leans(self) -> tuple:
         return LEANS if self.env.far > self.env.ws["radius_mm"][1] else LEANS[:1]
 
-    def _posture(self, xy, height, local, yaws, lean, gap: float, round_: bool = True, top: float = 0.0):
-        """Postures above xy (at travel height) and straight down to height, with the hand leaning lean degrees outwards: (hover, down, height, skew), or None.
+    def _posture(self, xy, height, local, yaws, lean, gap: float, round_: bool = True, top: float = 0.0, around: bool = False):
+        """Postures above xy (at travel height) and straight down to height, with the hand leaning lean degrees outwards: (hover, down, height, skew, more), or None.
         gap is how far the fingers are open on the way; round_ says the closing direction is free (a round thing), else only yaws will do, and the height may
         go up so that the lower of two unlevel tips clears the table, but not so far that the higher one misses a thing top mm tall (0 means no such limit).
-        skew is how far the closing direction is off straight across the arm."""
+        skew is how far the closing direction is off straight across the arm. around: the open fingers come down around something. Lowered by the shoulder alone they still come in towards the
+        arm beside its top (SLIDE_MM); straight across the arm that is along the finger faces, but askew one finger comes nearer, and landed on top of the cube. So they open wider: by more on
+        each side."""
         options = []
         if self._too_far(xy, height, lean):
             return None
@@ -456,7 +460,7 @@ class Robot:
             for yaw in yaws:
                 try:
                     hover = self._solve(xy, self.travel, local, yaw)
-                    options.append((abs(hover[4]) + 3 * self.kin.tilt_deg(hover), hover, self._vertical(hover, xy, self.travel, height, local, yaw), height, 0.0))
+                    options.append((abs(hover[4]) + 3 * self.kin.tilt_deg(hover), hover, self._vertical(hover, xy, self.travel, height, local, yaw), height, 0.0, 0.0))
                 except Unreachable:
                     continue
         else:
@@ -470,18 +474,25 @@ class Robot:
                 off_face = lambda y: min((abs(float(_wrap(y - f, 90.0 if len(yaws) > 1 else 180.0))) for f in yaws), default=0.0)
                 order = sorted([*faces, *(b + 90.0 + d for d in (0.0, 10.0, -10.0, 20.0, -20.0, 30.0, -30.0))], key=lambda y: (off_face(y), abs(skew(y))))
             for yaw in order:
-                apart = gap * np.sin(np.radians(lean)) * np.sin(np.radians(abs(skew(yaw))))       # how much higher one tip is than the other
-                low_enough = max(height, 4.0 + apart / 2)
-                if top and apart and low_enough + apart / 2 > top - 3.0:
-                    continue
+                more = SLIDE_MM * np.sin(np.radians(abs(skew(yaw)))) if around else 0.0
+                wide, point = gap + 2 * more, np.asarray(local, float) + [more, 0.0, 0.0]
+                apart = wide * np.sin(np.radians(lean)) * np.sin(np.radians(abs(skew(yaw))))       # how much higher one tip is than the other
+                low_enough = max(height, LOW_TIP_MM + apart / 2)
                 for roll in (-85.0, 85.0):              # the wrist camera is on one side of the hand: keep it on the upper one
                     for seed in ((20.0, 10.0, 50.0), (50.0, -40.0, 40.0), (75.0, -65.0, 15.0)):
                         try:
-                            down = [self._solve(xy, low_enough, local, yaw, lean_deg=lean, max_tilt_deg=3.0, seed_deg=(-b, *seed, roll), near=True)]
-                            hover = self._raised(down[-1], gap)
-                            if self._swings(down[-1], hover, local):
-                                hover = self._solve(xy, self.travel, local, yaw, lean_deg=lean, max_tilt_deg=3.0, seed_deg=hover, near=True)
-                                down = self._vertical(hover, xy, self.travel, low_enough, local, yaw, lean)
+                            for _ in range(3):              # the edges of the slanting tips are some mm lower than their middles: seen from the posture itself
+                                down = [self._solve(xy, low_enough, point, yaw, lean_deg=lean, max_tilt_deg=3.0, seed_deg=(-b, *seed, roll), near=True)]
+                                short = LOW_TIP_MM - self.env.heights(down[-1], wide)[1]
+                                if short <= 0.1:
+                                    break
+                                low_enough += short
+                            if top and apart and low_enough + apart / 2 > top - 3.0:
+                                continue
+                            hover = self._raised(down[-1], wide)
+                            if self._swings(down[-1], hover, point):
+                                hover = self._solve(xy, self.travel, point, yaw, lean_deg=lean, max_tilt_deg=3.0, seed_deg=hover, near=True)
+                                down = self._vertical(hover, xy, self.travel, low_enough, point, yaw, lean)
                         except Unreachable:
                             continue
                         at, turn = self.kin.pose(down[-1])
@@ -490,10 +501,10 @@ class Robot:
                         if clear <= 5.0:
                             break
                         try:
-                            self.env.check(densify(np.vstack([hover, *down])), gap)
+                            self.env.check(densify(np.vstack([hover, *down])), wide)
                         except SafetyError:
                             break
-                        options.append((abs(skew(yaw)) - 0.01 * clear, hover, down, low_enough, skew(yaw)))
+                        options.append((abs(skew(yaw)) - 0.01 * clear, hover, down, low_enough, skew(yaw), more))
                         break
                 if options:
                     break
@@ -622,7 +633,7 @@ class Robot:
             # leaning, the finger pads slant across the thing and their lower edge is lower than their middle: take it a little higher, or they hold it by its near bottom
             # edge, where it swings when lifted, and scrape along the table
             low = max(tip, min(_height(spec["shape"]) / 2, 4.0 + PAD_MM * np.sin(np.radians(lean)))) if lean else tip
-            found = self._posture(xy, low, open_local, yaws, lean, width + 2 * side, round_, _height(spec["shape"]))
+            found = self._posture(xy, low, open_local, yaws, lean, width + 2 * side, round_, _height(spec["shape"]), around=True)
             if found and onto is not None and len(leans) > 1:        # it must be able to go on from there
                 if not self.env.allows_target(*onto):
                     raise SkillError("out_of_reach", f"the drop point ({onto[0]:.0f}, {onto[1]:.0f}) mm is outside the workspace, move it")
@@ -641,11 +652,12 @@ class Robot:
         if not found:
             why = "" if len(leans) == 1 else ", even leaning the hand" + ("" if onto is None else ", that also reaches where it goes")
             raise SkillError("out_of_reach", f"{name} at ({xy[0]:.0f}, {xy[1]:.0f}) mm: the gripper cannot take a suitable pose{why}")
-        hover, down, tip, skew = found
+        hover, down, tip, skew, more = found
+        opened, open_local = self.gripper.pct(width + 2 * (side + more)), open_local + [more, 0.0, 0.0]
         shape = spec["shape"]
         top = shape["size_mm"][2] if "size_mm" in shape else shape.get("height_mm", 0.0)
 
-        self.arm.grip(self.gripper.pct(width + 2 * side))
+        self.arm.grip(opened)
         try:
             self._go_above(hover, open_local, lean)
         except (SafetyError, Unreachable) as exc:
@@ -658,17 +670,17 @@ class Robot:
         gap = self._gap()
         tol = self.rig["gripper"]["width_tolerance_mm"]
         if gap < width - tol:
-            self.arm.grip(self.gripper.pct(width + 2 * side))
+            self.arm.grip(opened)
             self._back_up([hover] + down)
             raise SkillError("missed", f"after closing the finger gap is only {gap:.0f} mm, {name} was missed")
         for _ in range(SQUARING):                               # every time the flat pads close on a turned cube they turn it a little squarer
             if not lean or round_ or gap <= width + tol:
                 break
-            self.arm.grip(self.gripper.pct(width + 2 * side))
+            self.arm.grip(opened)
             self.arm.grip(0.0, 0.5)
             gap = self._gap()
         if lean and not round_ and gap > width + tol:
-            self.arm.grip(self.gripper.pct(width + 2 * side))
+            self.arm.grip(opened)
             self._back_up([hover] + down)
             raise SkillError("missed", f"the finger gap is {gap:.0f} mm for a {width:.0f} mm {name}: it is held askew, take it again")
         off = self._in_hand(xy, tip) if lean else [float(np.clip(self._hand_y(xy), -8.0, 8.0)), 0.0]      # offset from where it stopped, made up for when placing
@@ -679,7 +691,7 @@ class Robot:
         self._lift_off(q, at[:2], held_local, gap, lean, [hover] + down)
         gap = self._gap()
         if gap < width - tol:
-            self.arm.grip(self.gripper.pct(width + 2 * side))
+            self.arm.grip(opened)
             raise SkillError("dropped", f"{name} fell while lifting")
         self.holding = {"name": name, "width_mm": width, "tip_mm": tip, "side_mm": side, "off_mm": [float(v) for v in off], "lean": lean, "skew": skew}
         return {"gap_mm": round(gap, 1), "at_mm": [round(float(v), 1) for v in at[:2]]}
@@ -717,7 +729,7 @@ class Robot:
                         posture = self._posture(xy_robot, tip + early(there), local, [], there, h["width_mm"], True)
                     if not posture:
                         continue
-                    (top, down, tip, _), lean = posture, there
+                    (top, down, tip, *_), lean = posture, there
                 break
             if down is None:
                 raise Unreachable(f"cannot put it down at ({xy_robot[0]:.0f}, {xy_robot[1]:.0f}) mm without tipping it over")

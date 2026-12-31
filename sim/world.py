@@ -103,7 +103,7 @@ class SimWorld:
                  offset_deg=(0.0, 0.0, 0.0, 0.0, 0.0), touch_deg=-44.5, span_deg=130.0, control_hz=50, grip_friction=0.5,
                  cam=REAL_CAM, f=705.3, aspect=1.0101, centre=(679.2, 352.1), dist=(0.158, -0.156, 0.0, 0.0),
                  start_deg=(0.0, -101.0, 93.0, 55.0, 0.0), start_pct=20.0, realtime=False, bodies="", assets="",
-                 joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0, stiff=None):
+                 joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0, stiff=None, tires_after=0.0):
         """Joints are stiff like the real arm's by default; for friction_scale and static see StickyJoints.
 
         loose_base: how many newtons the hand pushing down at 235 mm straight ahead needs to lift the front of the base. 0 means bolted down. The real base just stands there, about 2-3 N;
@@ -113,6 +113,8 @@ class SimWorld:
         the hand hangs lower and farther out than read. 0 means rigid. Not measured on the real arm (its front feet moved less than 0.3 degrees when it was stretched to 43 cm, 2026-12-30).
 
         grip_torque: most N·m the gripper servo gives, 0 unlimited. A few seconds into holding something the real arm enters overload protection with a fifth of the force left, and a held ring flips in the fingers when bumped (recorded 2026-12-26).
+        tires_after: seconds of pushing after which it comes to that; until then, and again whenever the goal goes back towards open, it has its full force (1.5 N·m). About 1.7 on the real arm.
+        0 means it is tired from the start: then it cannot even push a cube along that one finger touches high up, which the real one does.
         stiff: joints as recorded on the real arm on 2026-12-31, for everything done with the arm stretched out; the number is the turning base's friction per overturning moment (0.29),
         see StickyJoints.as_recorded.
         With joint_friction (N·m) the old simplified joints are used instead: constant friction, half the real stiffness. Only for a few tests; smooth motion (glide) does not work with them.
@@ -157,9 +159,10 @@ class SimWorld:
             a, kp = m.actuator(n), STIFF if joint_friction is None and n in ARM else 6.6
             a.gainprm[0], a.biasprm[1], a.biasprm[2] = kp, -kp, -0.05
             m.dof_frictionloss[m.joint(n).dofadr[0]] = joint_friction or 0.0
-        if grip_torque:
-            a = m.actuator("gripper")
-            a.forcelimited[0], a.forcerange[:] = 1, (-grip_torque, grip_torque)
+        self.tires, self._tired, self._tires_after, self._pushed, self._grip_goal = tires_after > 0, grip_torque, tires_after, 0.0, -np.inf
+        self._fresh = float(m.actuator("gripper").forcerange[1])
+        if grip_torque and not self.tires:
+            self._grip_force(grip_torque)
         self.joints = StickyJoints(self, static, friction_scale, seed) if joint_friction is None else None
         if stiff is not None:
             self.joints.as_recorded(stiff)
@@ -201,6 +204,21 @@ class SimWorld:
         arm = np.round((q[:5] - self.offset) / 0.0879) * 0.0879          # encoder resolution
         return np.r_[arm, np.clip((q[5] - self.touch) / self.span * 100, 0, 100)]
 
+    def _grip_force(self, most: float) -> None:
+        a = self.model.actuator("gripper")
+        a.forcelimited[0], a.forcerange[:] = 1, (-most, most)
+
+    def _tire(self, seconds: float) -> None:
+        """The gripper servo's protection: pushing at its limit for long it cuts its own force; the goal going back towards open, if only a hair, gives it back (motion.Executor.regrip)."""
+        i, goal = self.model.actuator("gripper").id, float(self.data.ctrl[self.model.actuator("gripper").id])
+        if goal > self._grip_goal + 1e-3:
+            self._pushed = 0.0
+            self._grip_force(self._fresh)
+        self._grip_goal = goal
+        self._pushed = self._pushed + seconds if self._pushed > self._tires_after or abs(self.data.actuator_force[i]) > 0.8 * self._fresh else 0.0
+        if self._pushed > self._tires_after:
+            self._grip_force(self._tired)
+
     def write(self, goal):
         self.data.ctrl[self._act] = np.radians(np.r_[np.asarray(goal[:5]) + self.offset, self._to_model(goal[5])])
 
@@ -210,6 +228,8 @@ class SimWorld:
                 if self.joints and i % 2 == 0:
                     self.joints.step()
                 mujoco.mj_step(self.model, self.data)
+            if self._tires_after:
+                self._tire(self._sub * self.model.opt.timestep)
         if self.realtime:
             time.sleep(self._sub * self.model.opt.timestep)
 

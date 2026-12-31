@@ -729,8 +729,8 @@ git add results && git commit -m "trial plan: cube_plate"
 uv run python tools/trials.py sim results/<folder> --jobs 4    # the same layouts in simulation, under a camera hung like yours
 ```
 
-Add `--harder` for a simulation closer to a real arm: weights and friction at random, the photo 2.5 mm off, a gripper that tires,
-a base that gives a little, joints as sticky as recorded on the authors' arm. It is recorded on its own.
+Add `--harder` for a simulation closer to a real arm: weights and friction at random, the photo 2.5 mm off, a gripper that
+loses most of its force after pushing for 1.7 s, a base that gives a little, joints as sticky as recorded on the authors' arm. It is recorded on its own.
 
 Then, with the arm service running with `--motion`, repeat for each trial:
 

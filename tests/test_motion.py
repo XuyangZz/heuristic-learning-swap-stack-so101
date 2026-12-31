@@ -291,6 +291,32 @@ def test_trail_remembers_the_way(rig):
     assert arm.trail(arm.now() + 1).shape == (0, 6)
 
 
+def test_the_simulated_gripper_tires_and_recovers_like_the_real_one():
+    """Full force until it has pushed at its limit for 1.7 s, then a quarter; the goal a hair back towards open gives it back."""
+    world = SimWorld(cube=(560, -250, 0), grip_torque=0.35, tires_after=1.7)
+    most, rest = lambda: round(float(world.model.actuator("gripper").forcerange[1]), 2), world.read()[:5]
+
+    def push(pct, seconds):
+        for _ in range(int(seconds * 50)):
+            world.write([*rest, pct])
+            world.tick()
+
+    held = world.model.joint("gripper").dofadr[0]
+    world.data.qfrc_applied[held] = 2.0                 # something between the fingers that will not give way
+    push(0.0, 1.0)
+    assert most() == 1.5
+    push(0.0, 1.5)
+    assert most() == 0.35
+    push(0.5, 0.1)
+    assert most() == 1.5
+    push(0.5, 2.5)
+    assert most() == 0.35
+    world.data.qfrc_applied[held] = 0.0
+    push(30.0, 4.0)
+    assert most() == 1.5, "standing open is no effort"
+    world.close()
+
+
 def test_grips_again_with_full_force_while_moving(monkeypatch):
     """The gripper servo eases off after holding a while: half way through a move its goal backs a hair towards open and pushes again at once, while the arm keeps moving. Not done with nothing held or when the simulated gripper does not tire."""
     rig = sim_rig()

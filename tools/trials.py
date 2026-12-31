@@ -71,7 +71,7 @@ ELSEWHERE = 30.0                    # an overhead camera this many mm from where
 SPACED = 0.6                        # two spots drawn for the same thing are at least this far apart, in widths of a piece (see spread)
 # sim --harder: a gripper that tires, a clamped base that gives a little, joints as sticky as recorded on the real arm (sim/world.py); besides, for every layout anew, weights and friction at random, the photo PHOTO_OFF mm
 # off in some direction and, where it is used, the wrist camera about EYE_OFF degrees askew
-HARDER, PHOTO_OFF, EYE_OFF = dict(grip_torque=0.35, base_give=0.2, stiff=0.29), 2.5, 1.2
+HARDER, PHOTO_OFF, EYE_OFF = dict(grip_torque=0.35, tires_after=1.7, base_give=0.2, stiff=0.29), 2.5, 1.2
 MAIN = {"cube_plate": "cube", "slot_swap": "box", "ring_stack": "peg"}          # the side this thing is on is the side of the layout
 
 
