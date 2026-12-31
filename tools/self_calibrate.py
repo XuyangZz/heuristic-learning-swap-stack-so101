@@ -87,7 +87,8 @@ def finish(result, folder: Path, path: Path | None) -> None:
     if r["touch_error_mm"]:
         print(f"light touches: {r['touch_error_mm'][0]} mm off on average, {r['touch_error_mm'][1]} at most")
     print(f"expected error of the fingers: {r['expected_mm'][0]} mm on average, {r['expected_mm'][1]} mm at most (from comparing two halves of the pictures)")
-    print(f"look at {picture(result, folder).relative_to(ROOT) if folder.is_relative_to(ROOT) else folder / 'outline.jpg'}: the red line should run along the edges of the arm")
+    drawn = picture(result, folder)
+    print(f"look at {drawn.relative_to(ROOT) if drawn.is_relative_to(ROOT) else drawn}: the red line should run along the edges of the arm")
     if result.problem:
         raise SystemExit(f"NOT saved: {result.problem}")
     if result.note:
