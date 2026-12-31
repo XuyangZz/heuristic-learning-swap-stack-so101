@@ -198,6 +198,7 @@ def test_real_pictures(real, monkeypatch, tmp_path, capsys):
     tool.main()
     off = placed(Table.load(folder / "table.json"), real[1])
     assert "was not changed" in capsys.readouterr().out and off.mean() < 3.5 and off.max() < 5.5, off
+    assert (folder / "outline.jpg").exists(), "the picture the text tells the person to look at"
 
 
 def test_real_photo_tells_whether_the_camera_moved(real):
