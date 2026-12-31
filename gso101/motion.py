@@ -36,9 +36,9 @@ class MoveResult:
     felt_deg: list | None = None            # the five joint readings at the moment glide touched something while feeling its way; the hand has already backed off
 
 
-def _timed(start, path, vmax, amax, dt, least=0.0):
-    """Turn a list of poses into one goal per control cycle: trapezoidal speed, corners smoothed. least is the minimum
-    seconds for each segment."""
+def _timed(start, path, vmax, amax, dt, least=0.0, soft=0.16):
+    """Turn a list of poses into one goal per control cycle: trapezoidal speed, corners smoothed over soft seconds. least is
+    the minimum seconds for each segment."""
     pts = np.vstack([start[None, :5], path])
     seg = np.maximum(np.abs(np.diff(pts, axis=0)).max(axis=1) / vmax, least)
     keep = np.r_[True, seg > 1e-9]
@@ -53,7 +53,7 @@ def _timed(start, path, vmax, amax, dt, least=0.0):
     s = np.where(t < ramp, 0.5 * rate * t * t, peak * (t - 0.5 * ramp))
     s = np.where(t > end - ramp, total - 0.5 * rate * np.maximum(end - t, 0) ** 2, s)
     samples = np.stack([np.interp(np.clip(s, 0, total), tau, pts[:, i]) for i in range(5)], axis=1)
-    n = max(1, int(round(0.16 / dt)))
+    n = max(1, int(round(soft / dt)))
     padded = np.vstack([np.repeat(pts[:1], n, 0), samples, np.repeat(pts[-1:], n, 0)])
     csum = np.cumsum(np.vstack([np.zeros((1, 5)), padded]), axis=0)
     samples = ((csum[n:] - csum[:-n]) / n)[1:]
@@ -126,23 +126,27 @@ class _Settle:
     """
     PUSH, WAIT = 3, 6               # push for this many control cycles, then wait this many
     MOVED = 0.12                    # turned this many degrees means it is moving
+    NEARBY, WALK = 1.5, 0.3         # farther off than this (deg) it walks there first, this much per cycle. Given the whole way at once the arm lashed out 16 cm in 0.3 s (2026-12-31)
 
     def __init__(self, goal, tol, seconds, most, dt):
         self.goal, self.tol, self.most, self.dt = np.asarray(goal, float), tol, most, dt
         self.size = np.full((5, 2), min(1.0, most))
         self.kick, self.first, self.before, self.off = np.zeros(5), np.zeros(5), None, np.zeros(5)
-        self.k, self.t, self.left = 0, 0.0, int(seconds / dt)
+        self.k, self.t, self.left, self.walking = 0, 0.0, int(seconds / dt), False
         self.good = self.idle = 0
         self.peak = 0.0
 
     def target(self, ref):
         self.t += self.dt
-        out = ref.copy()
-        out[:5] = self.goal
+        out, way = ref.copy(), self.goal - ref[:5]
+        self.walking = bool(np.abs(way).max() > self.NEARBY)
+        out[:5] = ref[:5] + way * self.WALK / np.abs(way).max() if self.walking else self.goal
         return out
 
     def push(self, measured) -> np.ndarray:
         """Extra amount added to the servo goal this cycle."""
+        if self.walking:
+            return np.zeros(5)
         beat = self.k % (self.PUSH + self.WAIT)
         self.k += 1
         if beat == 0:
@@ -389,6 +393,68 @@ class _Glide:
         return self.state
 
 
+class _Reach(_Glide):
+    """Glide with the arm stretched out. There the joints are stiffer: the turning base carries the overturning moment, the shoulder the whole arm. On the real arm
+    (2026-12-31) the base needed more than the 2.8 degrees of push that _Glide allows it, stood still, broke loose, shot past and was pushed back: the hand shook 4-9 mm.
+
+    So the friction is learned on the way: while a joint slides, what it lags behind goes into slip, separately for each direction (that also takes in what the arm weighs more or
+    less than thought). A joint at rest sticks up to 2.6 times as much; what it takes to break it loose is taken back at once. And once there it is let be: pushing a
+    joint that has stopped a degree back costs more shaking than the degree is worth.
+    """
+    SLEW = 0.8
+    LEARNS = 5.0                    # per second: how fast the friction follows what the joint lags behind
+    BRAKE = 0.7                     # while a joint slows down, what it runs ahead or lags behind counts at once: it shot past its place by half a degree, 3 mm at the fingers
+    SPREADS = np.array([1.0, 0.5, 0.5, 0.5, 1.0])       # how much of what is learned one way also counts for the other: all for joints that carry no weight
+    CLOSE, BACK = 0.5, 1.5          # the way is over: this near (deg) is there; only farther off than BACK may a joint turn round
+    SPARE = 5.0                     # most degrees of friction beyond what config/rig.yaml says
+
+    def __init__(self, start, path, vmax, amax, dt, base, slip, firm):
+        super().__init__(start, path, vmax, amax, dt, base, firm)
+        self.samples = _timed(start, path, vmax, amax, dt, soft=0.32)
+        self.last, self.base, self.firm = len(self.samples) - 1, np.asarray(base, float), max(firm, 1.0)
+        self.both = slip                                # 5 x 2, for going up and down in angle; belongs to the executor, which remembers it
+        self.came = np.zeros(5)
+
+    def push(self, ref, measured, extra=0.0) -> np.ndarray:
+        self.seen.append(measured.copy())
+        if not self.ready:
+            return self.give
+        ahead, off, over = self._sample(self.at + 8) - ref, ref - measured, self.at >= self.last
+        way = np.where(np.abs(ahead) > 0.03, np.sign(ahead), 0.0)
+        if over:
+            way = np.where(np.abs(off) > np.where(np.sign(off) == self.came, self.CLOSE, self.BACK), np.sign(off), 0.0)
+        else:
+            self.came = np.where(way != 0, way, self.came)
+        self.way, lag, row, side = way, off * way, np.arange(5), (way < 0).astype(int)
+        going = (measured - self.seen[0]) * way > 0.13
+        slip = self.both[row, side]
+        if not over:
+            more = np.where(going & (way != 0), np.clip(lag, -1.0, 1.5) * self.LEARNS * self.dt, 0.0)
+            loose = going & (self.boost > 0) & (way != 0)                       # just broken loose: sliding takes at least some 40 % of that
+            more = np.where(loose, np.maximum(more, 0.4 * (slip + self.boost) - slip), more)
+            self.both[row, side] = np.clip(slip + more, 0.5 * self.base, self.base + self.SPARE)
+            self.both[row, 1 - side] = np.clip(self.both[row, 1 - side] + self.SPREADS * more, 0.5 * self.base, self.base + self.SPARE)
+            slip = self.both[row, side]
+        short, room = (lag > 0.3) & ~going, np.maximum((self.firm - 1.0) * self.base, 0.6 * self.firm * slip)
+        self.boost = np.where(short, np.minimum(self.boost + 0.3, room), self.boost * 0.5)
+        middle = (self.both[:, 0] - self.both[:, 1]) / 2 * (self.SPREADS < 1.0)          # at rest, hold in the middle of what sticks
+        slowing = np.abs(self._sample(self.at + 10) - self._sample(self.at + 6)) < 0.9 * np.abs(self._sample(self.at + 2) - self._sample(self.at - 2))
+        brake = np.where(going & slowing, self.BRAKE * np.clip(lag, -1.0, 1.0), 0.0)
+        self.give += np.clip(np.where(way != 0, way * np.maximum(slip + self.boost + brake, 0.0), middle) - self.give, -self.SLEW, self.SLEW)
+        self.peak = max(self.peak, float(np.abs(self.give).max()))
+        self.rate += 0.25 * (np.clip((2.0 - float(lag.max(initial=0.0))) / 1.2, 0.0, 1.0) - self.rate)
+        speed = (self._sample(self.at + 1) - self._sample(self.at - 1)) / (2 * self.dt) * self.rate
+        self.at += self.rate
+        self.still = self.still + self.dt if (short & (self.boost >= room - 1e-6)).any() else 0.0
+        if self.still > 0.5:
+            self.state = "stuck"
+        if over:
+            self.rest = self.rest + 1 if not way.any() and np.abs(self.give - middle).max() < 0.05 else 0
+            if self.rest >= 4 or self.t > len(self.samples) * self.dt * 3 + 3.0:
+                self.state = self.state or "done"
+        return self.give + self.LAG * speed
+
+
 class _Grip:
     """Open and close the gripper. Closing on something stops, then keeps only the squeeze, to avoid a long stall."""
     contact = False
@@ -419,6 +485,9 @@ class _Grip:
         return False, None
 
 
+KINDS = {_Track: 1.0, _Glide: 2.0, _Settle: 3.0, _Grip: 4.0, _Reach: 5.0}             # as written in Executor.log
+
+
 class Executor:
     """The only place allowed to write goals to the servos."""
 
@@ -441,6 +510,8 @@ class Executor:
         self._over = 0.0
         self._tight, self._pulse = None, 0        # with something held, the goal the gripper should push to; "open a hair and grip again" in progress, cycles left
         self._trail = deque(maxlen=int(120 / self.dt))       # the readings of every cycle in the last two minutes
+        self._box, self._cycles = np.zeros((int(300 / self.dt), 25)), 0             # and everything about the last five, see log
+        self.far_slip = np.repeat(1.3 * np.asarray(m["friction_deg"], float)[:, None], 2, 1)      # friction with the arm stretched out, learned by _Reach
         self._error: Exception | None = None
         self._cond = threading.Condition(threading.RLock())
         self._stop = threading.Event()
@@ -467,6 +538,9 @@ class Executor:
             self._trail.append((self.backend.now(), *measured[:5]))
             job, ref, kick = self._job, self.ref, np.zeros(5)
             target = job.target(ref) if job is not None else ref
+            hurry = np.abs(target[:5] - ref[:5]).max() / (1.5 * m["max_speed_deg_s"] * self.dt)
+            if hurry > 1.0:                       # whatever a move asks for, the goal never jumps
+                target[:5] = ref[:5] + (target[:5] - ref[:5]) / hurry
             speed = np.abs(target[:5] - ref[:5]) / self.dt
             self.ref = target.copy()
             err = self.ref[:5] - measured[:5]
@@ -498,7 +572,7 @@ class Executor:
                 # the holding force comes from the arm's weight; what is found missing on the way goes slowly into bias. Get it
                 # right before starting, or the start jerks or sticks
                 self.bias = np.clip(self.bias + job.learn, -2.0, 2.0)
-                short = weight + self.bias - self.droop
+                short = weight + (0.0 if isinstance(job, _Reach) else self.bias) - self.droop
                 self.droop = np.clip(self.droop + np.clip(short, -0.25, 0.25), -m["droop_limit_deg"], m["droop_limit_deg"])
                 job.ready = job.ready or np.abs(short).max() < 0.3
                 if job.ready and job.tight and job.at >= job.tight[0] * job.last:
@@ -529,6 +603,8 @@ class Executor:
             goal[:5] = np.clip(goal[:5] + kick, self.limits[:, 0], self.limits[:, 1])
             goal[5] = np.clip(goal[5], 0.0, 100.0)
             self.goal = self.goal + np.clip(goal - self.goal, -m["max_step_deg"], m["max_step_deg"])
+            self._box[self._cycles % len(self._box)] = (self._trail[-1][0], *self.ref, *measured, *self.goal, *self.droop, KINDS.get(type(job), 0.0))
+            self._cycles += 1
             self.backend.write(self.goal)
         self.backend.tick()
 
@@ -622,6 +698,12 @@ class Executor:
         return self._run(_Glide(self.ref, path, self.cfg["max_speed_deg_s"] * scale, self.cfg["max_accel_deg_s2"] * scale,
                                 self.dt, self.cfg["friction_deg"], firm, press, feel, tight))
 
+    def reach(self, path_deg, speed_scale: float = 0.5, firm: float = 3.5) -> MoveResult:
+        """glide for the arm stretched out: starts and stops more softly and learns the friction on the way, see _Reach."""
+        path = densify(np.vstack([self.ref[None, :5], np.atleast_2d(path_deg)]))[1:]
+        scale = float(np.clip(speed_scale * self.speed_scale, 0.02, 1.0))
+        return self._run(_Reach(self.ref, path, self.cfg["max_speed_deg_s"] * scale, self.cfg["max_accel_deg_s2"] * 0.35, self.dt, self.cfg["friction_deg"], self.far_slip, firm))
+
     def grip(self, target_pct: float, speed_scale: float = 1.0) -> MoveResult:
         target = float(np.clip(target_pct, 0.0, self.grip_cfg["max_open_pct"]))
         speed = self.grip_cfg["speed_pct_s"] * float(np.clip(speed_scale, 0.1, 1.0))
@@ -679,6 +761,12 @@ class Executor:
         """The way travelled since since, one row per control cycle: time and the five joint readings."""
         with self._cond:
             return np.array([row for row in self._trail if row[0] >= since]).reshape(-1, 6)
+
+    def log(self, since: float) -> np.ndarray:
+        """Everything about the last five minutes, one row per control cycle: time, where each joint should be (6), is (6), what the servos were told (6), the sag made up for (5), kind of move."""
+        with self._cond:                        # copied at once: whoever reads must not hold up the control loop
+            rows = np.roll(self._box, -self._cycles, 0) if self._cycles > len(self._box) else self._box[:self._cycles].copy()
+        return rows[rows[:, 0] >= since]
 
     def frame(self, name: str):
         return self.backend.frame(name)

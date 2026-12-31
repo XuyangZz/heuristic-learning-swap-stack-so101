@@ -44,6 +44,18 @@ class StickyJoints:
         self.dofs = [(world.model.joint(n).dofadr[0], scale * self.SLIDING[n] * np.radians(world.model.actuator(n).gainprm[0])) for n in (*ARM, "gripper")]
         self.level = [self.rng.uniform(*v) for v in self.static]
         self.still = [True] * len(self.dofs)
+        self.fades, self.carried = 0.0, 0.0          # see SimWorld, stiff
+
+    def as_recorded(self, carried: float = 0.29):
+        """Joints as in the record of 2026-12-31 (120 s at 50 Hz on the real arm, far out and near): friction does not drop at once when a joint breaks loose, it takes some degrees
+        per second. So a slow joint goes on sticking and jumping: shoulder 52 times by 1.0 degrees, elbow 43 by 1.1, base 10 by 0.7, wrist 16 by 1.0; here 25 x 1.1, 32 x 1.4, 6 x 1.4, 13 x 0.6.
+        carried: the turning base carries the arm's overturning moment, and its friction is this part of it. The 0.8 degrees measured while swapping slots (0.57 N·m) make it 0.29, which is
+        1.4 degrees with the arm stretched out (0.97 N·m), and twice that to get it going: more than glide pushed. The arm of that day does here what it did there: it stood still for a
+        second, then lashed out."""
+        self.fades, self.carried = 5.0, carried
+        self.static = [(1.0 + 0.7 * (r - 1), 1.0 + 1.3 * (r - 1)) for r in (2.2, 1.5, 1.7, 2.4, 2.2, 1.4)]
+        for n in ARM:
+            self.world.model.dof_damping[self.world.model.joint(n).dofadr[0]] += 0.5
 
     def step(self):
         model, data = self.world.model, self.world.data
@@ -53,7 +65,12 @@ class StickyJoints:
                 self.still[i] = False
             elif not self.still[i] and speed < 0.25:                # each time it stops it sticks differently
                 self.still[i], self.level[i] = True, self.rng.uniform(*self.static[i])
-            model.dof_frictionloss[dof] = sliding * (self.level[i] if self.still[i] else 1.0)
+            if self.fades:
+                if i == 0 and self.carried:
+                    sliding = max(0.4 * sliding, self.carried * abs(float(data.qfrc_bias[self.dofs[1][0]])))
+                model.dof_frictionloss[dof] = sliding * (1.0 + (self.level[i] - 1.0) * np.exp(-speed / self.fades))
+            else:
+                model.dof_frictionloss[dof] = sliding * (self.level[i] if self.still[i] else 1.0)
 
 
 def look_down(x, y, height, tilt_x=0.0, tilt_y=0.0, spin=0.0):
@@ -86,7 +103,7 @@ class SimWorld:
                  offset_deg=(0.0, 0.0, 0.0, 0.0, 0.0), touch_deg=-44.5, span_deg=130.0, control_hz=50, grip_friction=0.5,
                  cam=REAL_CAM, f=705.3, aspect=1.0101, centre=(679.2, 352.1), dist=(0.158, -0.156, 0.0, 0.0),
                  start_deg=(0.0, -101.0, 93.0, 55.0, 0.0), start_pct=20.0, realtime=False, bodies="", assets="",
-                 joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0):
+                 joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0, stiff=None):
         """Joints are stiff like the real arm's by default; for friction_scale and static see StickyJoints.
 
         loose_base: how many newtons the hand pushing down at 235 mm straight ahead needs to lift the front of the base. 0 means bolted down. The real base just stands there, about 2-3 N;
@@ -96,6 +113,8 @@ class SimWorld:
         the hand hangs lower and farther out than read. 0 means rigid. Not measured on the real arm (its front feet moved less than 0.3 degrees when it was stretched to 43 cm, 2026-12-30).
 
         grip_torque: most N·m the gripper servo gives, 0 unlimited. A few seconds into holding something the real arm enters overload protection with a fifth of the force left, and a held ring flips in the fingers when bumped (recorded 2026-12-26).
+        stiff: joints as recorded on the real arm on 2026-12-31, for everything done with the arm stretched out; the number is the turning base's friction per overturning moment (0.29),
+        see StickyJoints.as_recorded.
         With joint_friction (N·m) the old simplified joints are used instead: constant friction, half the real stiffness. Only for a few tests; smooth motion (glide) does not work with them.
         """
         self.table_z, self.touch, self.span = table_z, touch_deg, span_deg
@@ -142,6 +161,8 @@ class SimWorld:
             a = m.actuator("gripper")
             a.forcelimited[0], a.forcerange[:] = 1, (-grip_torque, grip_torque)
         self.joints = StickyJoints(self, static, friction_scale, seed) if joint_friction is None else None
+        if stiff is not None:
+            self.joints.as_recorded(stiff)
         m.body_mass[m.body("gripper").id] += 0.06      # wrist camera and mount
         for pad in ("pad_fixed", "pad_moving"):        # 1.5 in the original model, too sticky: even a crooked cube stays held. Printed parts are really about 0.3-0.6
             m.geom_friction[m.geom(pad).id] = [grip_friction, 0.02, 0.002]

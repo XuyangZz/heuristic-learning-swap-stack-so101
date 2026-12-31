@@ -677,7 +677,7 @@ def go(a):
     record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, table=table, sim=not real, trial=i, plan=folder.name)
     start, sys.stdout = time.monotonic(), _Mute(sys.stdout)
     try:
-        with Film(place) if real else _no_film():
+        with Film(place) if real else _no_film(), record.Joints(robot.arm, place):
             line["program"] = attempt(robot, name, task, place)
     except Exception as exc:
         line["error"] = f"{type(exc).__name__}: {exc}"

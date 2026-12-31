@@ -185,6 +185,28 @@ def test_settle_gives_up_gently_when_blocked(rig):
     assert abs(plant.goals[-1][1] + 18) < 0.3
 
 
+def test_settle_walks_to_a_goal_that_is_not_near(rig):
+    """2026-12-31, real arm: the move before had stopped half way, settle gave the servos the remaining 25 degrees at once, and the stretched arm lashed out 16 cm in 0.3 s."""
+    plant, arm = make(rig, droop=(0, 0, 0, 0, 0))
+    arm.follow([[5, -20, 30, 60, 0]])
+    plant.goals.clear()
+    assert arm.settle([30, -10, 30, 60, 0], 0.3).status == "done"
+    goals = np.array(plant.goals)[:, :5]
+    assert np.abs(np.diff(goals, axis=0)).max() < 2.6 and np.abs(plant.q[:5] - [30, -10, 30, 60, 0]).max() < 0.4
+    assert np.percentile(np.abs(np.diff(goals, axis=0)).max(1), 90) < 0.31                      # 15 degrees per second
+
+
+def test_no_move_can_make_the_goal_jump(rig):
+    from gso101.motion import _Settle
+    plant, arm = make(rig, droop=(0, 0, 0, 0, 0))
+    arm.follow([[0, -20, 30, 60, 0]])
+    plant.goals.clear()
+    broken = _Settle(np.array([30.0, -20, 30, 60, 0]), 0.3, 3.0, 5.0, arm.dt)
+    broken.target = lambda ref: np.r_[30.0, ref[1:]]                                           # a move that asks for everything at once
+    arm._run(broken)
+    assert np.abs(np.diff(np.array(plant.goals)[:, 0])).max() < 60 * arm.dt + 5.1              # the last clamp: 60 degrees per second, and the short pushes of settle
+
+
 def slot_world(**kw):
     from gso101.config import load_yaml
     from sim.slots import SlotWorld
@@ -247,6 +269,15 @@ def test_glide_stops_at_the_first_touch(rig, friction, limit):
     pushed = np.abs(arm.goal[:5] - arm.measured[:5] - arm.weight(arm.ref)).max()
     assert pushed < 2.5                                         # once stopped, only the force holding up the arm itself remains
     world.close()
+
+
+def test_the_log_tells_what_was_asked_and_what_came_of_it(rig):
+    plant, arm = make(rig)
+    arm.follow([[10, -20, 30, 60, 0]])
+    log = arm.log(0.0)
+    assert log.shape[1] == 25 and np.allclose(np.diff(log[:, 0]), arm.dt, atol=1e-6)
+    assert np.allclose(log[-1, 1:6], [10, -20, 30, 60, 0]) and np.allclose(log[-1, 7:12], plant.q[:5], atol=0.3) and (log[:, 24] == 1).sum() > 10
+    assert len(arm.log(log[-10, 0])) == 10
 
 
 def test_trail_remembers_the_way(rig):

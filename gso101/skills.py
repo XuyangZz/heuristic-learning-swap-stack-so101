@@ -27,12 +27,18 @@ LIGHT, FIRM = 1.9, 3.5                      # how many times the joint friction 
 CLEAR_MM = 8.0                              # if the held object and whatever is below are further apart than this, they cannot touch
 ABOVE_DEG, READY_DEG = 0.6, 1.5             # this close after travelling counts as there: no stopping to get more precise; lowering corrects it anyway,
                                             # and photos need even less precision
+SHOULDER_MM, STRAIGHT_MM, HAND_MM = (30.4, 116.6), 251.0, 159.0        # shoulder axis in front of the pan axis and above the base; upper arm and forearm in line; wrist to fingertips
 PAD_MM = 7.0                                # half the width of a finger pad
 OUT_SPEED = 0.7                             # speed of travelling with the hand leaning, 1 is the usual one
 ROUND_MM, BESIDE_DEG = 205.0, 45.0          # a swing from or to a place nearer than this and farther to the side than this goes round the base at this distance (mm, degrees)
-FAR_DEG = 0.2                               # leaning far out, half a degree of the base joint is 4 mm at the fingers: before lowering, every joint is brought this close
+BRISK = np.array([22.0, 12.0, 12.0, 12.0, 12.0])     # deg/s: stretched out, a joint turns at least this fast or not at all. Slower, it sticks and jumps; the base worst, it carries the overturning moment
+DIP_MM = 8.0                                # on such a way the hand may come this much below travel height
+LEANING = 13.5                              # the hand leans more than this (deg): the arm is stretched out. Near the arm it leans 12 at most
+FAR_DEG = 1.2                               # leaning far out, every joint must be this near before lowering. Usually it is 0.2; bringing it nearer by short pushes shook the arm (2026-12-31)
+JOINTS = ("base", "shoulder", "elbow", "wrist bend", "wrist turn")
 TOUCH_SPEED, TOUCH_LAG_MM = 0.12, 1.8       # touching lowers about 10 mm per second; stop when the tip lags this much extra, about 0.2 N
 TOUCH_FROM_MM = 45.0                        # lower slowly from this high. Friction must be overcome at the start, the lag of the first ten mm is not real
+ABOVE_START_MM = 18.0
 FAR_TOUCH = 62.0, 7.0, 35.0                 # touching far out: from this high (mm); the shoulder may be this far behind (deg) before it breaks loose; the command goes this much
                                             # deeper (mm), because it stays 3-4 degrees behind, which is 25 mm at the fingertip. The force behind it is as small as near the arm
 LEANS = (0.0, 15.0, 30.0, 45.0, 60.0, 70.0)  # degrees the hand may lean outwards to reach farther, tried in this order (only with workspace.far_mm set)
@@ -124,6 +130,13 @@ class Robot:
         kw.setdefault("max_tilt_deg", self.tilt)
         return self.kin.solve(self._target(xy, height), local, yaw, **kw)
 
+    def _too_far(self, xy, height, lean) -> bool:
+        """Whether the arm is certainly too short to put the fingertips there with the hand leaning like that: the wrist would be farther from the shoulder than the straight arm is long.
+        Looking for a posture that does not exist takes a fifth of a second each, and the arm stood still in mid-air for two seconds before it moved on (2026-12-31)."""
+        a, r, z = np.radians(lean), np.hypot(xy[0] - PAN_AXIS_X, xy[1]), float(self.env.surface.z(xy[0], xy[1])) + height
+        spare = 22.0 if lean else 42.0                          # how the fingers sit in the hand, and the few degrees it may lean more
+        return bool(np.hypot(r - HAND_MM * np.sin(a) - SHOULDER_MM[0], z + HAND_MM * np.cos(a) - SHOULDER_MM[1]) > STRAIGHT_MM + spare)
+
     def _go(self, path, speed=1.0, contact=0.0, tip_min=None, gentle=False, tol=None, stall=0.0, press=None):
         path = densify(np.vstack([self._ref()[None, :5], np.atleast_2d(path)]))
         self.env.check(path, self._gap(), tip_min, moving=True)
@@ -138,7 +151,23 @@ class Robot:
         """
         path = densify(np.vstack([self._ref()[None, :5], np.atleast_2d(path)]))
         self.env.check(path, self._gap(), moving=True)
-        return self.arm.glide(path[1:], speed, firm)
+        return self._move(path, speed, firm)
+
+    def _move(self, path, speed, firm=FIRM):
+        """Along path (where the arm is now comes first), in the way that suits it: stretched out, the joints are stiffer, see motion._Reach."""
+        out = max(self.kin.tilt_deg(q) for q in (path[0], path[-1])) > LEANING
+        return (self.arm.reach if out else self.arm.glide)(path[1:], speed, firm)
+
+    def _reach(self, path):
+        """Travel to above something with the hand leaning, and make sure it got there: whatever comes next goes down from exactly there."""
+        for speed in (OUT_SPEED, OUT_SPEED * 0.7):
+            self._glide(path, speed)
+            off = np.abs(np.asarray(self.arm.state()["measured"][:5]) - path[-1])
+            if off.max() <= FAR_DEG:
+                return
+            nearest = int(np.abs(np.asarray(path) - self._ref()[:5]).max(1).argmin())           # stuck on the way: the rest of it once more
+            path = list(path[nearest + 1:]) or [path[-1]]
+        raise SkillError("stuck", f"the {JOINTS[int(off.argmax())]} stopped {off.max():.1f} degrees before it got there")
 
     def _vertical(self, q_from, xy, h_from, h_to, local, yaw, lean=0.0):
         """Straight up or down above xy. Solved point by point, so the path really is straight."""
@@ -153,6 +182,52 @@ class Robot:
                 q = self._solve(xy, h, local, yaw, seed_deg=q, near=True, lean_deg=lean)
             path.append(q)
         return path
+
+    def _raised(self, q, gap: float, height: float | None = None) -> np.ndarray:
+        """The same posture with only the shoulder turned back, until the lower fingertip is at travel height (or height). Stretched out, going up and down like this takes 8-13 degrees
+        of one joint: it moves briskly, along an arc that nothing can make shaky. Straight up takes three joints at a few degrees per second each, and that slowly they
+        do not slide but stick and jump by 2-3 degrees (2026-12-31). The fingertip comes in 1-2 cm on the way down, between the open fingers there is room for that."""
+        q, height = np.array(q, float)[:5], self.travel if height is None else height
+        up = lambda back: self.env.heights(q - [0.0, back, 0.0, 0.0, 0.0], gap)[1]
+        most = min(40.0, q[1] - self.kin.limits[1, 0])
+        above = next((d for d in np.arange(0.0, most, 1.0) if up(d) >= height), None)
+        if above is None:
+            raise Unreachable("the shoulder alone cannot lift the hand high enough")
+        low = max(above - 1.0, 0.0)
+        for _ in range(8):
+            middle = (low + above) / 2
+            low, above = (low, middle) if up(middle) >= height else (middle, above)
+        return q - [0.0, above, 0.0, 0.0, 0.0]
+
+    def _up(self, q, xy, local, gap: float, lean: float) -> list:
+        """The way straight up from q to travel height."""
+        if lean:
+            return [self._raised(q, gap)]
+        return self._vertical(q, xy, self._height(q, local, gap, lean), self.travel, local, self.kin.jaw_yaw_deg(q), lean)
+
+    def _across(self, q, q_to) -> list | None:
+        """Travel with the arm stretched out: every joint goes straight to where it has to be, all of them at once. One that has little to turn does so in the middle of the way, at
+        BRISK or faster, instead of creeping all along: creeping joints stick and jump. None if the hand would come too low."""
+        q, turn, gap = np.asarray(q, float)[:5], np.asarray(q_to, float)[:5] - np.asarray(q, float)[:5], self._gap()
+        longest = np.abs(turn).max()
+        if longest < 0.5:
+            return [np.asarray(q_to, float)[:5]]
+        part = np.clip(np.abs(turn) / longest * OUT_SPEED * self.rig["motion"]["max_speed_deg_s"] / BRISK, 0.05, 1.0)          # of the way
+        s = np.linspace(0.0, 1.0, 41)[:, None]
+        path = q + np.clip((s - (1.0 - part) / 2) / part, 0.0, 1.0) * turn
+        floor = min(self.travel, *(self.env.heights(p, gap)[1] for p in path[[0, -1]])) - DIP_MM
+        lowest = lambda way: min(self.env.heights(p, gap)[1] for p in way)
+        if lowest(path) >= floor:
+            return list(path[1:])
+        # half way over it would dip: the shoulder comes a little later if it has far to turn, else it lifts the hand first and lets it down again at the end
+        late, over = np.sin(np.pi * s[:, 0]), np.clip(np.minimum(s[:, 0], 1.0 - s[:, 0]) / 0.25, 0.0, 1.0)
+        for back in (3.0, 5.0, 7.0, 10.0, 13.0, 16.0):
+            for shape in (late, over) if back <= abs(turn[1]) / 4 else (over,):
+                tried = path.copy()
+                tried[:, 1] -= back * shape
+                if tried[:, 1].min() > self.kin.limits[1, 0] and lowest(tried) >= floor:
+                    return list(tried[1:])
+        return None
 
     def _height(self, q, local, gap, lean) -> float:
         """Where a lift from posture q starts: the lower fingertip. Leaning, the fingers may not be level, and then the height of the point being moved itself."""
@@ -262,10 +337,10 @@ class Robot:
         else:
             tip, height = self.env.heights(q, self._gap())
             if height < self.travel - 6:
-                p = self.kin.point(q, local)
-                path += self._vertical(q, p[:2], self._height(q, local, self._gap(), self.leaned), self.travel, local, self.kin.jaw_yaw_deg(q), self.leaned)
+                path += self._up(q, self.kin.point(q, local)[:2], local, self._gap(), self.leaned)
                 q = path[-1]
-        return path + self._sweep(q, q_to, local, (self.leaned, lean))
+        across = self._across(q, q_to) if self.leaned or lean else None
+        return path + (across or self._sweep(q, q_to, local, (self.leaned, lean)))
 
     # ---- from rest straight to the work, and straight back ----
     def _body(self, q, gap: float):
@@ -342,6 +417,8 @@ class Robot:
         go up so that the lower of two unlevel tips clears the table, but not so far that the higher one misses a thing top mm tall (0 means no such limit).
         skew is how far the closing direction is off straight across the arm."""
         options = []
+        if self._too_far(xy, height, lean):
+            return None
         if not lean:
             for yaw in yaws:
                 try:
@@ -361,8 +438,8 @@ class Robot:
                 for roll in (-85.0, 85.0):              # the wrist camera is on one side of the hand: keep it on the upper one
                     for seed in ((20.0, 10.0, 50.0), (50.0, -40.0, 40.0), (75.0, -65.0, 15.0)):
                         try:
-                            hover = self._solve(xy, self.travel, local, yaw, lean_deg=lean, max_tilt_deg=3.0, seed_deg=(-b, *seed, roll), near=True)
-                            down = self._vertical(hover, xy, self.travel, low_enough, local, yaw, lean)
+                            down = [self._solve(xy, low_enough, local, yaw, lean_deg=lean, max_tilt_deg=3.0, seed_deg=(-b, *seed, roll), near=True)]
+                            hover = self._raised(down[-1], gap)
                         except Unreachable:
                             continue
                         at, turn = self.kin.pose(down[-1])
@@ -384,7 +461,7 @@ class Robot:
 
     def _go_above(self, hover, local, lean):
         """Travel to above the target. Leaning far out, glide there, which makes up for the arm's weight as it stretches: following the plain way it hung 3 cm lower than it
-        should on the way out, below the top of a 3 cm cube. Then bring every joint exactly there: joints that do not move while lowering keep whatever error they have."""
+        should on the way out, below the top of a 3 cm cube."""
         path = self._hover_path(hover, local, lean)
         if not lean:
             self._go(path, tol=ABOVE_DEG)
@@ -392,8 +469,7 @@ class Robot:
         if self.at_rest():                                      # unfold the usual way first
             self._go(path[:1], tol=READY_DEG)
             path = path[1:]
-        self._glide(path, OUT_SPEED)
-        self.arm.settle(hover, FAR_DEG, 2.0)
+        self._reach(path)
 
     # ---- basic actions ----
     def start(self):
@@ -413,7 +489,11 @@ class Robot:
             self._go(self.ready_pose(), tol=READY_DEG)
         else:
             local = grasp_point(self.holding["width_mm"] if self.holding else 30)
-            self._go(self._hover_path(self.ready_pose(local), local), tol=READY_DEG)
+            path = self._hover_path(self.ready_pose(local), local)
+            if self.leaned:
+                self._glide(path, OUT_SPEED)
+            else:
+                self._go(path, tol=READY_DEG)
 
     def rest(self):
         """Go back to the rest pose. Not allowed while holding something: put it down first."""
@@ -519,8 +599,7 @@ class Robot:
         held_local = held_local + [0.0, *off]
         q = self._ref()[:5]
         at = self.kin.point(q, held_local)
-        yaw = self.kin.jaw_yaw_deg(q)
-        self._glide(self._vertical(q, at[:2], self._height(q, held_local, gap, lean), self.travel, held_local, yaw, lean), LIFT_SPEED)
+        self._glide(self._up(q, at[:2], held_local, gap, lean), LIFT_SPEED)
         gap = self._gap()
         if gap < width - tol:
             self.arm.grip(self.gripper.pct(width + 2 * side))
@@ -578,7 +657,8 @@ class Robot:
         self.arm.grip(self.gripper.pct(h["width_mm"] + 2 * h["side_mm"]), 0.5)
         self.holding = None
         q = self._ref()[:5]
-        self._glide(self._vertical(q, self.kin.point(q, local)[:2], self._height(q, local, self._gap(), lean), self.travel, local, yaw, lean), LIFT_SPEED)
+        self._glide(self._up(q, self.kin.point(q, local)[:2], local, self._gap(), lean) if lean else
+                    self._vertical(q, self.kin.point(q, local)[:2], self._height(q, local, self._gap(), lean), self.travel, local, yaw, lean), LIFT_SPEED)
         self.last_place = {"at_mm": [round(float(v), 2) for v in at[:2]], "joints_deg": done.measured_deg[:5], "yaw_deg": round(release_yaw, 1),
                            "hand_y_mm": round(h["off_mm"][0], 2), "lean": lean}
         return self.last_place
@@ -621,6 +701,8 @@ class Robot:
         path = [low + t * shoulder for t, h in zip(turns, heights) if floor_mm <= h <= top]
         path = path[::4] + [path[-1]]
         self._go(self._hover_path(hover, local, lean_deg if far else 0.0))
+        if far:                                                 # come to the start from above. Coming from below, the shoulder has to turn round first, which takes 7 degrees of push
+            self._go([low + turns[np.abs(heights - top - ABOVE_START_MM).argmin()] * shoulder], 0.6)       # that far out: on the real arm it never got going at 39 cm (2026-12-31)
         self._go([path[0]], 0.6)
         done = self._go(path[1:], TOUCH_SPEED, 0.0, floor_mm - 3, gentle=True, press=(rise, TOUCH_LAG_MM, *most))
         self._go([path[0], hover], 0.6, tip_min=floor_mm - 3)

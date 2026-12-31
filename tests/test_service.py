@@ -83,3 +83,18 @@ def test_overheat_blocks_new_moves(rig):
     with pytest.raises(MotionFault, match="too hot"):
         s.follow([[0, -60, 60, 70, 0]])
     s.arm.close()
+
+
+def test_after_a_fault_the_service_keeps_what_the_joints_did(served, monkeypatch, tmp_path):
+    """2026-12-31: a film showed that the arm lashed out, not why. The record of the last two minutes says what each joint was told and what it did."""
+    from gso101 import service as module
+    _, arm, service = served
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    (tmp_path / "runs").mkdir()
+    arm.follow([[0, -60, 60, 70, 0]])
+    monkeypatch.setattr(service.arm, "reach", lambda *a: (_ for _ in ()).throw(MotionFault("the real position is far from the goal")))
+    with pytest.raises(MotionFault):
+        arm.reach([[0, -40, 60, 70, 0]])
+    kept = list((tmp_path / "runs").glob("fault_*.npy"))
+    assert len(kept) == 1 and np.load(kept[0]).shape[1] == 25 and len(np.load(kept[0])) > 50
+    assert arm.reach is not None and arm.log(arm.now() - 1.0).shape[1] == 25

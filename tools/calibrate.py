@@ -20,6 +20,7 @@ import numpy as np          # noqa: E402
 from gso101 import arm_cal, far_cal          # noqa: E402
 from gso101.config import LOCAL_RIG, NOMINAL_CALIBRATION, ROOT, MissingSetting, joint_limits, load_calibration, load_rig, load_yaml, setting, table_path          # noqa: E402
 from gso101.kinematics import Unreachable          # noqa: E402
+from gso101.motion import MotionFault          # noqa: E402
 from gso101.real import HardwareProblem          # noqa: E402
 from gso101.safety import SafetyError          # noqa: E402
 from gso101.skills import SkillError          # noqa: E402
@@ -180,8 +181,11 @@ def far(rig, task_name, anyway=False):
         finally:
             raw.write_text(json.dumps({"touches": touches, "places": places}, indent=1))
         result = far_cal.apply(table, limits, touches, places)
-    except (SkillError, SafetyError, Unreachable) as exc:
-        far_cal.put_away(robot)
+    except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
+        try:
+            far_cal.put_away(robot)
+        except (SkillError, SafetyError, Unreachable, MotionFault) as again:
+            print(f"THE ARM IS STILL STRETCHED OUT ({again}). Do not leave it like that, the shoulder overheats: run  python -m gso101.service rest  or hold it and switch off the power")
         raise SystemExit(f"stopped: {exc}. The calibration is unchanged") from exc
     print(json.dumps(result, ensure_ascii=False))
     before, after = result["before_mm"][0], result["after_mm"][0]
