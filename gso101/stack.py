@@ -68,6 +68,7 @@ THREADED = 4.5              # base not lifted: the ring is on the post once the 
 PIERCED = 2.5               # with the ring crooked, it must be this much lower (mm) than "edge resting on the post" before the post counts as through the hole
 DEEP = 6.5                  # with nothing touched, lower to this depth. All 63 real successes on 2026-12-26 reached 6.8+; the one released at 5.5 sat on a crooked post and rolled away
 TOPPLES, SAFER = 20.0, 2.0  # a ring taller than TOPPLES mm, released wrongly, falls on its side and the arm cannot stand it up: go SAFER mm deeper first, and press flat before putting it back
+SAME_STOP = 2.5             # stopped twice within this many mm on the way down to the table: the ring stands on it, whatever the joints say
 BLIND = 6.0                 # when it cannot be told whether the base lifted, release only this far down and only if nothing was touched
 UNSEEN, FURTHER = 9.5, 6.0  # without the wrist picture (camera broken) the ring counts as on only UNSEEN mm below the top; else lower FURTHER mm more. Resting on top, real readings are at most 6.4 low,
                             # with the camera the picture tells; without it only depth can. A ring really on can be lowered all the way
@@ -1495,6 +1496,7 @@ class Stacker:
         if self.robot._gap() < self.parts.rings[self.robot.holding["name"]].outer - 4:
             label = self._name()
             self.robot.holding, self.robot.travel = None, self.high
+            self.felt = None                                        # it may just as well have slid down the post: the next photo must not start from "nothing went on"
             raise SkillError("dropped", f"the {label} fell out of the gripper")
 
     def _open(self):
@@ -1553,10 +1555,20 @@ class Stacker:
         self._travel(robot._hover_path(self._reach(xy, robot.travel, self.held), self.held))
         if self._hangs():
             raise SkillError("hanging", f"the post is caught in the {self._name()} and came up with it")
-        path = self._straight(xy, 10.0)                             # go faster over the long stretch in the air, measuring the force on the way
-        way = self._glide(path, 0.6)                                # the limit comes along automatically; a false stop in the air is retried once, gently
-        if way.status == "contact" and self._bottom()[2] > 16.0:
-            raise SkillError("blocked", f"touched something while putting the {self._name()} on the table; stopped")
+        ring, felt = self.parts.rings[robot.holding["name"]], []
+        while True:
+            path = self._straight(xy, 10.0)                         # go faster over the long stretch in the air, measuring the force on the way
+            way = self._glide(path, 0.6)                            # the limit comes along automatically; a false stop in the air is retried once, gently
+            if way.status != "contact" or self._bottom()[2] <= 16.0:
+                break
+            at = self.kin.point(way.felt_deg, self.held)
+            felt.append(float(at[2] - robot.env.surface.z(*at[:2])))
+            if len(felt) > 2 or felt[-1] > ring.height - robot.holding["tip_mm"] + 2:
+                raise SkillError("blocked", f"touched something while putting the {self._name()} on the table; stopped")
+            if len(felt) == 2 and abs(felt[1] - felt[0]) < SAME_STOP:                       # it stands on the table: the post had pulled it down in the fingers. Only a tall ring can slide this far and still be held
+                self.say(f"  the {self._name()} had slid {felt[1]:.0f} mm down in the fingers; letting go of it where it stands")
+                self._glide(self._straight(xy, felt[1]))
+                return
         free = min(way.push or 0.0, FREE)
         self._move(xy, max(0.5, robot.rig["workspace"]["tip_min_mm"] - robot.holding["tip_mm"]), free)
         self._flatten(xy, free, flat)

@@ -48,6 +48,20 @@ def test_one_broken_camera_does_not_stop_the_other(tmp_path):
     assert list(counts) == ["top"] and "cannot record the wrist camera" in said[0] and (tmp_path / "top.mp4").exists()
 
 
+def test_a_camera_that_is_away_at_the_start_is_filmed_once_it_is_back(tmp_path):
+    """2026-12-31, real arm: once the wrist camera was gone just as the film began. The other film must not wait for it, and in the end both are equally long."""
+    class Late(Cameras):
+        def jpeg(self, name):
+            if name == "wrist" and time.monotonic() - begin < 1.0:
+                raise RuntimeError("camera not found")
+            return super().jpeg(name)
+    stop, said, begin = threading.Event(), [], time.monotonic()
+    threading.Timer(2.5, stop.set).start()
+    counts = film.record(Late, tmp_path, lambda: not stop.is_set(), said.append)
+    assert "cannot record the wrist camera yet" in said[0] and said[1] == "recording started (cameras: top)" and set(counts) == {"top", "wrist"}
+    assert abs(lasts(tmp_path / "wrist.mp4") - lasts(tmp_path / "top.mp4")) < 0.7 and lasts(tmp_path / "top.mp4") > 2.0
+
+
 def test_keeps_what_was_filmed_when_the_service_dies(tmp_path):
     counts = film.record(lambda: Cameras(dies=20), tmp_path, lambda: True, lambda _: None)
     assert counts and all(lasts(tmp_path / f"{n}.mp4") > 0.4 for n in counts)

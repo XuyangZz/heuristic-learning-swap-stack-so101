@@ -549,6 +549,16 @@ def test_a_miss_is_noticed_before_letting_go(swap_bench, slots_task, monkeypatch
     assert seated == [True] and any("not in (" in text for text in said)
 
 
+def test_an_end_left_on_the_wall_is_pushed_in(swap_bench, slots_task, monkeypatch):
+    """The slot is really 4.5 mm nearer than estimated and nobody sees it: after the push the outer end still lies on the wall. Lifting it out and trying again did not get it in at all here; pushing on does
+    (2026-12-31, simulation: with the joints as stiff as the real ones a third of the bars were lifted out again though they were as good as in)."""
+    world, robot = swap_bench()
+    no_wrist_camera(monkeypatch, world)
+    hand = Swapper(robot, slots_task)
+    off_by(monkeypatch, 4.5)
+    assert hand.move(hand.look()[1], "right")["tries"] <= 1 and world.seated_in() == "right"
+
+
 def tilts(monkeypatch, world) -> list:
     """Records how many degrees the base lifted along the way."""
     log, step = [], world.joints.step

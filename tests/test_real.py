@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -131,6 +133,50 @@ def test_a_missing_setting_says_where_to_put_it(rig):
         check_ports(rig)
     with pytest.raises(MissingSetting, match="follower.calibration"):
         RealBackend(rig, bus=FakeBus())
+
+
+def test_a_camera_being_opened_again_does_not_hold_up_the_other(real_rig, monkeypatch):
+    """2026-12-31: the wrist camera dropped out six times. Opening it again takes seconds; meanwhile the overhead photo is what the arm goes by. And as long as it stays away, those who ask for
+    its picture ten times a second must not wait each time."""
+    import gso101.real as real
+
+    class Cam:
+        def latest(self):
+            return np.zeros((4, 4, 3), np.uint8), 1.0
+
+        def close(self):
+            pass
+
+    asked = []
+
+    def slow(rig, name):
+        if name == "wrist":
+            asked.append(time.monotonic())
+            time.sleep(0.6)
+            raise real.HardwareProblem("wrist camera: not found")
+        return Cam()
+    monkeypatch.setattr(real, "open_camera", slow)
+    backend = RealBackend(real_rig, bus=FakeBus())
+    backend.frame("top")
+    said = []
+
+    def ask():
+        for _ in range(5):
+            try:
+                backend.frame("wrist")
+            except real.HardwareProblem as exc:
+                said.append(str(exc))
+    begin, other = time.monotonic(), threading.Thread(target=ask)
+    other.start()
+    time.sleep(0.1)
+    for _ in range(20):
+        backend.frame("top")
+    assert time.monotonic() - begin < 0.4 and not said                 # the wrist camera is still being opened
+    other.join(5)
+    assert said == ["wrist camera: not found"] * 5 and len(asked) == 1 and time.monotonic() - begin < 1.2
+    monkeypatch.setattr(real, "REOPEN_S", 0.0)                         # a few seconds later it is tried again, and there it is
+    monkeypatch.setattr(real, "open_camera", lambda rig, name: Cam())
+    assert backend.frame("wrist")[1] == 1.0
 
 
 def test_a_lost_camera_is_opened_again(real_rig, monkeypatch):

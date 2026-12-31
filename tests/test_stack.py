@@ -626,7 +626,7 @@ def test_notices_a_ring_that_slipped_out(rings_bench, monkeypatch):
     monkeypatch.setattr(Stacker, "hang", lose_it)
     with pytest.raises(SkillError) as e:
         hand.stack(hand.look()[1], "flat")
-    assert e.value.code == "dropped" and not robot.holding
+    assert e.value.code == "dropped" and not robot.holding and hand.felt is None        # it may just as well have slid down the post: nothing is known about what is on it
 
 
 def test_turns_the_wrist_when_something_stands_close(rings_bench, rings_task):
@@ -1237,6 +1237,23 @@ def test_a_run_puts_a_fallen_ring_right_before_it_asks_a_person(rings_bench, mon
     assert any("put right" in line for line in said) == helps and run.messes == (1 if helps else 1), said
 
 
+def test_a_ring_left_in_the_hand_is_put_right_before_giving_up(rings_bench, monkeypatch):
+    """A ring could go neither onto the post nor back to where it came from, and the run ended with the ring in the hand; the unattended rounds had long been setting it down somewhere else and carrying on."""
+    from gso101.stack_task import LocalStackBrain, StackRunner
+    world, robot, hand = rings_bench()
+    said, failed, stack = [], [], Stacker.stack
+
+    def cannot_put_it_down(self, view, name, *a, **k):
+        if failed:
+            return stack(self, view, name, *a, **k)
+        failed.append(name)
+        self.pick(name, view.rings[name], 0.0)
+        raise SkillError("blocked", "touched something while putting it on the table; stopped")
+    monkeypatch.setattr(Stacker, "stack", cannot_put_it_down)
+    run = StackRunner(robot, LocalStackBrain(), hand.task, None, None, said.append)
+    assert run.run(8) == "done" and world.stacked() == ["flat", "tall"] and failed == ["flat"] and run.messes == 1, said
+
+
 @pytest.mark.parametrize("photo, spot, want", [
     ("both", (60.0, 150.0), {"peg": ((227, 72), (-0.56, 0.83)), "tall": ((245, 54),)}),
     ("apart", (-60.0, 150.0), {"peg": ((224, 70), (-0.45, 0.89)), "tall": ((266, -59),)})])
@@ -1553,6 +1570,22 @@ def test_never_presses_the_peg_into_the_desk(rings_bench):
             code = exc.code
         assert gauge.longest < 0.3 and gauge.tilt < 1.5 and gauge.tipped < 0.4 and (blind or code == "hanging"), (code, gauge.most, gauge.longest, gauge.tilt, gauge.tipped)
         loose()
+
+
+def test_a_ring_that_slid_down_in_the_fingers_is_let_go_where_it_stands(rings_bench):
+    """Simulation, 2026-12-31: the post, jammed in the tall ring, had pulled it 20 mm down in the fingers. Putting it back it stood on the table while the joints still read 20 mm; that was taken for an obstacle,
+    twice, and the arm stopped with the ring in the hand."""
+    world, robot, hand = rings_bench()
+    view = hand.look()[1]
+    hand.pick("tall", view.rings["tall"], 0.0)
+    d, k = world.data, world.model.jnt_qposadr[world.model.body("tall").jntadr[0]]
+    d.qpos[k + 2] -= 0.018
+    mujoco.mj_forward(world.model, d)
+    to = np.asarray(view.rings["tall"], float) + [0.0, 45.0 if view.rings["tall"][1] < 0 else -45.0]
+    hand._down_to(to)
+    hand._release()
+    x, y, up, tilt = world.where("tall")
+    assert robot.holding is None and np.hypot(x - to[0], y - to[1]) < 8 and up < 0.5 and tilt < 2, (x, y, up, tilt)
 
 
 def _straight_down(world, hand, r, b, turn, sink=0.0):

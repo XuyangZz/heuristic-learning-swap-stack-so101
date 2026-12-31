@@ -10,6 +10,7 @@ import os
 import subprocess
 import threading
 import time
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -117,10 +118,11 @@ class RealBackend:
         self.rig, self.allow_motion = rig, allow_motion
         self.calibration = load_calibration(setting(rig, "follower.calibration"))
         self.period = 1.0 / rig["motion"]["control_hz"]
-        self._lock, self._cams, self._opening, self._next = threading.RLock(), {}, threading.Lock(), time.monotonic()
+        self._lock, self._next = threading.RLock(), time.monotonic()
+        self._cams, self._opening = {}, defaultdict(threading.Lock)          # a lock for each camera: while one is being opened again, which takes seconds, the other must not wait
         self._reads, self.warning = 0, None
         self.hot_hand = False                    # the gripper is hot: stop driving it to full force again and again, see motion.Executor.regrip
-        self._reopened = {}                      # when each camera was last reopened
+        self._tried, self._why = {}, {}          # for each camera that dropped out: when it was last opened again, and why that did not work
         self._torque = False
         if bus is None:
             check_ports(rig)
@@ -198,21 +200,29 @@ class RealBackend:
         return time.perf_counter()               # same clock as the camera timestamps
 
     def frame(self, name="top"):
-        with self._opening:                      # photos and recording may ask at the same time
-            if name not in self._cams:
-                self._cams[name] = open_camera(self.rig, name)
-        try:
-            return self._cams[name].latest()     # a BGR copy and when it was taken
-        except Exception as exc:                 # the USB link can drop for a moment and the camera re-enumerates (seen on the real arm): close it and reopen
-            with self._opening:
-                if time.monotonic() - self._reopened.get(name, -1e9) < REOPEN_S:
+        """A BGR copy of the newest picture and when it was taken, half a second old at most. The USB link can drop for a moment and the camera re-enumerates (six times on 2026-12-31): then it is
+        closed and opened again here, which may take a few seconds. If that does not work it is an error, and for the next REOPEN_S everyone who asks gets that error at once."""
+        with self._opening[name]:                # photos and recording may ask at the same time
+            for _ in range(2):
+                lately = time.monotonic() - self._tried.get(name, -1e9) < REOPEN_S
+                if name in self._cams:
+                    try:
+                        return self._cams[name].latest()
+                    except Exception as exc:
+                        if lately:
+                            raise
+                        print(f"{time.strftime('%F %T')} {name} camera lost, reopening: {str(exc)[:80]}", flush=True)
+                        self._cams.pop(name).close()
+                        self._tried[name] = time.monotonic()
+                elif lately and name in self._why:
+                    raise HardwareProblem(self._why[name])
+                try:
+                    self._cams[name] = open_camera(self.rig, name)
+                    self._why.pop(name, None)
+                except Exception as exc:
+                    self._tried[name], self._why[name] = time.monotonic(), str(exc)
                     raise
-                self._reopened[name] = time.monotonic()
-                print(f"{time.strftime('%F %T')} {name} camera lost, reopening: {str(exc)[:80]}", flush=True)
-                old = self._cams.pop(name, None)
-                if old:
-                    old.close()
-            return self.frame(name)
+            return self._cams[name].latest()
 
     # ---- status and shutdown ----
     def _all(self, register):

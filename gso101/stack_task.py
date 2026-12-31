@@ -189,7 +189,7 @@ class StackRunner(Runner):
         far = [] if told or view.note or self.fetches >= FETCHES else self.hand.out_of_reach(view)
         if far:
             return self._fetch(view, far, picture)
-        if view.note and self.ends and self.messes < MESS and self._put_right(view, picture):
+        if view.note and self.ends and self._put_right(view.note, picture):
             return "continue"
         try:
             d = self.brain.decide(photo, scene, view, self.parts, self.task, self.history)
@@ -235,21 +235,25 @@ class StackRunner(Runner):
         self.history.append(entry)
         self._record("stack", picture, {**data, **entry, "log": self.hand.log})
         self.say(f"  done: the {label} is on and has dropped to the bottom" if entry["ok"] else f"  failed: {entry['result']}")
+        if self.robot.holding and status == "continue" and self.ends:           # it could neither put the ring on nor back where it came from: somewhere else, then
+            self._put_right(f"the {label} is still in the hand", picture)
         if self.robot.holding or sum(not h["ok"] for h in self.history) >= MOST:
             return "stopped"
         return status
 
-    def _put_right(self, view: PartsView, picture) -> bool:
+    def _put_right(self, why: str, picture) -> bool:
         """A ring lies on its side or is not found: before asking a person do what the unattended rounds do (cycles.py; there they do it themselves): put down what is in the hand, stand up
         what fell, bring back what rolled away. In simulation a tall ring that slips off on its way onto the post ended one run in twenty (2026-12-31)."""
         from .cycles import recover
-        self.say(f"something is not as it should be ({view.note})")
+        if self.messes >= MESS:
+            return False
+        self.say(f"something is not as it should be ({why})")
         if self.confirm and not self.confirm("stand up what has fallen over and bring back what rolled away. There must be nothing else within 23 cm straight ahead of the arm"):
             return False
         self.messes += 1
         steps = []
         ok = recover(self.hand, self.say, steps)
-        self._record("put_right", picture, {"why": view.note, "ok": ok, "steps": steps})
+        self._record("put_right", picture, {"why": why, "ok": ok, "steps": steps})
         self.say("  put right" + (f": {', '.join(steps)}" if steps else "") if ok else "  could not put it right")
         return ok
 

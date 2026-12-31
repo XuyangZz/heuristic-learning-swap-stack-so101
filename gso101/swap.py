@@ -50,11 +50,13 @@ OUT = 0.5               # aim this many mm further out (away from the base) than
 SLIDE = 4.0             # after dropping onto the mouth, push this far inward (mm). If the far end rests on the mouth, the push gets it in; if already in, the box moves along
 PRESS = 3.5             # while pushing, press the hand down this far (mm) below the slot mouth
 SUNK = 2.4              # both ends are in only if the hand ends this far (mm) below the mouth. In doubt say not in: looking again is cheap, a bar wrongly taken as in gets twisted in the fingers
+NEARLY, LIGHTLY = 0.8, 1.0      # deeper than the first (mm) it only needs one more push, going the second (mm) deeper. Of 317 pushes in simulation all beyond 2.0 mm were in and none below 1.6
 TOUCH = 1.0             # while inserting, the hand suddenly lagging the command this much more (mm) means it hit the bottom: stop at once
 WIDER = 12.0            # after pressing on the bar the fingers open wider next time, up to this many mm beside it
 BUMP = 1.2              # while reaching to grip, a sudden extra lag this large (mm) means it presses on something: stop. The base lifts at about 2.7 N, and once lifted a contact cannot be seen
 SPOTS = (0.0, 0.0, 1.0, -1.0)   # offset across the slot on each insertion (mm). Look again first each time; if two tries fail the measurement may be biased, so try a little to each side
 BLIND = (0.0, 1.2, -1.2, 0.0)   # the same when the wrist camera does not show the slot: go by where the hand felt it, then a little to each side, and last where the photo puts it
+ALONG = (0.0, 4.0, -3.0)        # one end was in and no camera shows the slot: along it, this far (mm) further out than the photo says on the next try, the one after that, and the last
 STAYED = (10.0, 6.0)    # a new photo shows the box within this far (mm, degrees) of where the hand left it: it has not moved, that is how far off the photo is. Carried off by the bar it would be farther
 ABOVE = 5.0             # move sideways with the bottom of the bar this far (mm) above the top of the box
 HOVER = 3.0             # stop this high (mm) above the slot mouth to look down
@@ -566,21 +568,25 @@ class Swapper:
         """Move above the slot mouth, look down to aim, and insert to the bottom. If it does not go in, lift, look again and retry. Returns True once fully in; otherwise lifts back above the mouth and returns False."""
         if self._up() < ABOVE - 2:                  # the bar is still in a slot or resting on the box top: lift straight up before moving across
             self._lift(self.seats[side])
+        near = 0
         for n, off in enumerate(SPOTS):
             self.tries, clear, felt = n, False, None
             if n:
                 self.say(f"not in (the hand sank only {self.sunk[-1]} mm); lifting to look again before retrying")
                 self._lift(self.seats[side])
+                near = near + 1 if NEARLY < self.sunk[-1] <= SUNK else 0    # one end was in: the bar is in line with the slot and only too far out or in
+            if not near:
+                blind = BLIND[n]
             if self.mark is not None:
                 self._aim(self.seats[side], off)
                 clear = self._glance(side)
             elif not n:                                                     # nothing to see: go by where the hand felt the slot
                 self._aim(self.seats[side])
             if not clear and (n or self.mark is not None):                  # missed, or looking down from above the mouth the box is not where it should be: move aside and see whether it was carried away
-                felt = self._look_again(side, missed=n)
-                self._aim(self.seats[side], BLIND[n])
+                felt = self._look_again(side, missed=n, near=near)
+                self._aim(self.seats[side], blind)
                 clear = self.mark is not None and self._glance(side)
-            self._adjust(self.seats[side], off if clear else BLIND[n])      # correct according to what was just seen
+            self._adjust(self.seats[side], off if clear else blind)         # correct according to what was just seen
             seat, flat = self.seats[side], self._top()
             deep = self._drop(seat)
             self.sunk.append(round(float(deep), 1))
@@ -699,12 +705,13 @@ class Swapper:
         self.seats = {s: replace(old, xy=old.xy + move) for s, old in self.seats.items()}
         return True
 
-    def _look_again(self, side: str, missed: int = 0) -> dict[str, Seat]:
+    def _look_again(self, side: str, missed: int = 0, near: int = 0) -> dict[str, Seat]:
         """Move aside holding the bar, take another photo, update both slot positions from it, and come back above the slot on side. If the box cannot be seen, keep the computed positions.
 
         The hand felt where the slots are to a mm or two when it pulled the bar out; the photo is off by several. So as long as the box still stands where it was left, the photo only says that it does,
         and from then on how far it has been pushed. After a miss the hand's reckoning is in doubt: along the slot, where a few mm do not matter, go half way towards the photo; when nothing else has worked
         take the photo at its word, corrected by what the wrist camera saw before gripping. Returns the positions by the hand's reckoning, for the way back to the other slot.
+        near is how many tries in a row ended with one end of the bar in: across the slot nothing is wrong then; along it go by the photo, and if that was not it either, a little to either side (ALONG).
         (2026-12-31, simulation, photo 4 mm off, no look above the slot: going by the photo right away 11 of 48 went in and the bar stayed in the hand; going by the hand 47.)
         """
         robot, felt = self.robot, self.seats
@@ -725,7 +732,10 @@ class Swapper:
             seen = (np.array(self.sighted[:2]), self.sighted[2]) if self.sighted else (np.zeros(2), 0.0)
             off, turn = self.photo_off or seen
             felt = shifted(off, turn)
-            self.seats = shifted(*seen) if missed >= len(SPOTS) - 1 else shifted(off - seat.along * (off @ seat.along) / 2, turn) if missed and self.photo_off else felt
+            if near:
+                self.seats = shifted(seat.across * (off @ seat.across) + seat.along * (seen[0] @ seat.along + ALONG[near - 1]), turn)
+            else:
+                self.seats = shifted(*seen) if missed >= len(SPOTS) - 1 else shifted(off - seat.along * (off @ seat.along) / 2, turn) if missed and self.photo_off else felt
         seat = self.seats[side]
         self._carry(lambda: robot._go(self._approach(self._solve(seat.xy, robot.travel, seat.yaw_deg, self.above, lean=seat.lean_deg), self.local), tol=NEAR_DEG))
         return felt
@@ -791,14 +801,25 @@ class Swapper:
             self.arm.settle(self._swing(self._keep_elbow(goal, -CROSS, seat.yaw_deg, q), HOVER), 0.13, 1.0, PUSH)     # the smooth motion cannot fix errors this small; give one or two short nudges
 
     def _drop(self, seat: Seat) -> float:
-        """From the aiming point, drop into the mouth by turning only the shoulder, without stopping, then push a little inward. Returns how far the bar's bottom edge ends below the box top, mm: the hand can sink only if both ends are in."""
+        """From the aiming point, drop into the mouth by turning only the shoulder, without stopping, then push a little inward. Returns how far the bar's bottom edge ends below the box top, mm: the hand can sink only if both ends are in.
+
+        Ending between NEARLY and SUNK it is as good as in: the outer end still lies on the wall, where the pressing held up the push, or both ends are in and a stiff joint stopped the hand a mm short.
+        Push once more, further inwards and pressing only lightly until the push is done: the end on the wall slides in, or the box moves along and the hand goes on sinking. With joints as stiff as the
+        real ones a third of the bars that were in were lifted out again, and in the end one stayed in the hand (2026-12-31, simulation). A bar that sank less lies on top: pushing on twists it in the fingers.
+        """
         for firm in self.feel["firm"]:
             first = self._swing(self._here(), -PRESS)
             inner = self.kin.point(first, self.foot)[:2] - seat.along * SLIDE
             self._glide([first, *self._way(first, seat.yaw_deg, (inner, -PRESS))], firm)
             if not self.stuck or self._up() < 0:
                 break                           # a joint is stuck and it has not dropped yet: add force and try again
-        return -self._up()
+        deep = -self._up()
+        if NEARLY < deep <= SUNK:
+            q = self._calm()
+            inner = self.kin.point(q, self.foot)[:2] - seat.along * SLIDE
+            self._slide(seat.yaw_deg, (inner, -deep - LIGHTLY), (inner, -PRESS - LIGHTLY), firm=self.feel["firm"][1], start=q)
+            deep = -self._up()
+        return deep
 
     def _rise(self, point=None) -> np.ndarray:
         """How many mm the bar's bottom edge (or point on the hand) rises for 1 degree of each joint."""

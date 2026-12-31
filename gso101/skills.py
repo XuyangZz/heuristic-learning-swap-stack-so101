@@ -586,13 +586,18 @@ class Robot:
     def snap(self, shadow_mm) -> Scene:
         """Take a photo in the present pose, using only frames after everything has settled. shadow_mm is the table area the arm covers right now."""
         self.arm.idle(0.4)
-        since = self.arm.now()
+        since, trouble = self.arm.now(), ""
         for _ in range(20):
-            image, stamp = self.arm.frame("top")
+            try:
+                image, stamp = self.arm.frame("top")
+            except RuntimeError as exc:                                 # its USB link dropped: the arm service opens it again, that takes some seconds
+                trouble = f": {exc}"
+                self.arm.idle(0.5)
+                continue
             if stamp >= since:
                 return Scene(image, self.cam, {**self.rig, "arm_shadow_mm": shadow_mm})
             self.arm.idle(0.05)
-        raise SkillError("camera", "could not get a fresh overhead picture")
+        raise SkillError("camera", f"could not get a fresh overhead picture{trouble}")
 
     def _yaw_options(self, spec, yaw_deg, xy):
         """Allowed closing directions for an object."""

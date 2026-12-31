@@ -363,3 +363,19 @@ def test_a_cube_right_beside_the_base_is_taken_the_way_that_keeps_clear_of_it(be
     spec = task["objects"]["cube"]
     robot.pick("cube", spec, robot.look().find("cube", spec) or robot.look_aside(-np.sign(y)).find("cube", spec))
     assert robot.holding and world.body_xy_yaw("cube")[2] > 40
+
+
+def test_a_photo_waits_for_the_overhead_camera_to_come_back(bench, task, monkeypatch):
+    """A USB link that breaks for a few seconds must not end the run; one that stays broken is an error that says so."""
+    world, robot = bench
+    frame, start, gone = robot.arm.frame, world.now(), 4.0
+
+    def away(name="top"):
+        if world.now() - start < gone:
+            raise RuntimeError("camera /dev/top stopped: 12 reads in a row failed")
+        return frame(name)
+    monkeypatch.setattr(robot.arm, "frame", away)
+    assert robot.look().find("cube", task["objects"]["cube"]) is not None and world.now() - start >= gone
+    gone = 1e9
+    with pytest.raises(SkillError, match="12 reads in a row failed"):
+        robot.look()

@@ -56,33 +56,39 @@ def _save(arm, name: str, path: Path, start: float, going) -> int:
     except (OSError, EOFError) as exc:                  # the service stopped: keep what was recorded
         print(f"the recording of the {CAMERAS[name]} camera ends at {seconds():.0f} s: {exc}", flush=True)
     if gone is not None:
-        print(f"the {CAMERAS[name]} camera did not come back; from {gone:.0f} s on the film shows its last picture", flush=True)
+        print(f"the {CAMERAS[name]} camera did not come back; " + (f"from {gone:.0f} s on the film shows its last picture" if done else "there is no film of it"), flush=True)
     p.stdin.close()
     p.wait()
-    if done and _ffmpeg("-i", rough, "-c", "copy", "-movflags", "+faststart", path).wait() == 0:
-        rough.unlink()
+    if not done or _ffmpeg("-i", rough, "-c", "copy", "-movflags", "+faststart", path).wait() == 0:
+        rough.unlink(missing_ok=True)
     return done
 
 
 def record(connect, folder: Path, going, say=lambda text: print(text, flush=True)) -> dict[str, int]:
     """Record until going() is False. connect() returns a connection that can fetch pictures; each camera gets its own,
-    so they do not wait for each other. Returns the number of pictures per camera."""
-    arms = {}
+    so they do not wait for each other. A camera that is not there at the start is filmed as soon as it is. Returns the number of pictures per camera."""
+    arms, ready = {}, []
     for name, label in CAMERAS.items():
         try:
             arm = connect()
             arm.jpeg(name)                              # the first call opens the camera; wait for a picture
             arms[name] = arm
-        except (OSError, EOFError, RuntimeError) as exc:
-            unset = f"cameras.{name}.path is not set" in str(exc)        # a rig with no wrist camera: not an error
-            say(f"no {label} camera in your settings, recording without it" if unset else f"cannot record the {label} camera: {exc}")
-    if not arms:
+            ready.append(label)
+        except (OSError, EOFError) as exc:
+            say(f"cannot record the {label} camera: {exc}")
+        except RuntimeError as exc:
+            if f"cameras.{name}.path is not set" in str(exc):            # a rig with no wrist camera: not an error
+                say(f"no {label} camera in your settings, recording without it")
+            else:                                       # its USB link may just have dropped
+                say(f"cannot record the {label} camera yet: {exc}")
+                arms[name] = arm
+    if not ready:
         return {}
-    say(f"recording started (cameras: {', '.join(CAMERAS[n] for n in arms)})")
+    say(f"recording started (cameras: {', '.join(ready)})")
     start = time.monotonic()
     with ThreadPoolExecutor(len(arms)) as pool:
         jobs = {n: pool.submit(_save, arm, n, folder / f"{n}.mp4", start, going) for n, arm in arms.items()}
-        return {n: job.result() for n, job in jobs.items()}
+        return {n: job.result() for n, job in jobs.items() if job.result()}
 
 
 class Film:
