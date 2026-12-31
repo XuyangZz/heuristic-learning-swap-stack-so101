@@ -89,3 +89,41 @@ def test_a_box_trial_in_simulation_starts_from_the_folded_arm(tmp_path):
     trials.run_sim(SimpleNamespace(folder=str(folder), allow_changes=True))
     line = trials.rows(folder, "sim")[0]
     assert line["success"] and line["check_would_refuse"] == [], line
+
+
+def test_ring_layouts_leave_room_to_fold_afterwards():
+    """On 2026-12-30 three of 32 layouts ended with the finished stack straight ahead: the arm stayed out and the next trial could not have started."""
+    from gso101.rings import PartsView
+    from gso101.stack import Stacker
+
+    robot, _ = trials.planning_robot(sim=True)
+    task = load_yaml("config/tasks/ring_stack.yaml")
+    hand = Stacker(robot, task)
+    for lay in trials.draw_layouts("ring_stack", 6, 4, robot, task):
+        for shift in ((0, 0), (12, 0), (-12, 0), (0, 12), (0, -12)):
+            assert not hand._in_the_way(PartsView(np.array(lay["peg"]) + shift, hand.parts.order, {}))
+
+
+def test_says_beforehand_what_could_spoil_the_trials(monkeypatch):
+    robot, _ = trials.planning_robot(sim=True)
+    image = np.full((720, 1280, 3), (105, 115, 60), np.uint8)
+    layouts = [{"box": [220.0, 90.0], "yaw": 0.0, "bar": "left"}, {"box": [190.0, -110.0], "yaw": 0.0, "bar": "left"}]
+    monkeypatch.setattr(trials.os, "getloadavg", lambda: (1.0, 1.0, 1.0))
+    monkeypatch.setattr(trials.os, "cpu_count", lambda: 32)
+    assert trials.warnings(robot, layouts, image) == []
+    dark = image.copy()
+    dark[:, :660] = (45, 50, 28)                              # the left of the picture is the arm's left
+    said = trials.warnings(robot, layouts, dark)
+    assert len(said) == 1 and "box of trial 1" in said[0]
+    monkeypatch.setattr(trials.os, "getloadavg", lambda: (30.0, 20.0, 10.0))
+    assert "busy" in trials.warnings(robot, layouts, image)[0]
+
+
+def test_a_trial_does_not_care_whether_anyone_is_listening():
+    class Gone:
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+        flush = lambda self: self.write("")
+
+    out = trials._Mute(Gone())
+    print("recording started", file=out, flush=True)          # would have ended the trial

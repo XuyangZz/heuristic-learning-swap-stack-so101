@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import secrets
 import sys
 import time
@@ -46,6 +47,7 @@ from gso101.swap import Swapper  # noqa: E402
 from gso101.swap_task import LocalSwapBrain, SwapRunner  # noqa: E402
 from gso101.table import Table  # noqa: E402
 from gso101.task import Runner  # noqa: E402
+from gso101.vision import _smooth_lab  # noqa: E402
 
 RESULTS = ROOT / "results"
 CRITERIA = {
@@ -113,6 +115,8 @@ def box_can_be_done(hand: Swapper, x: float, y: float, yaw: float, bar: str) -> 
 def rings_can_be_done(hand: Stacker, spots: dict) -> bool:
     def check(shift, _):
         order = hand.parts.order
+        if hand._in_the_way(PartsView(spots["peg"] + shift, order, {})):          # with the finished stack straight ahead the arm could not fold, and the next trial could not start
+            return False
         try:
             for i, name in enumerate(order):
                 hand.plan(PartsView(spots["peg"] + shift, order[:i], {n: spots[n] + shift for n in order[i:]}), name)
@@ -148,13 +152,7 @@ def as_on_the_arm(name: str, task: dict) -> dict:
 def in_view_from_rest(hand: Swapper, x: float, y: float, yaw: float, bar: str) -> bool:
     """The person places the box and the photo is taken with the arm folded, then raised: the box must be seen past the
     folded gripper and not be swept when the hand lifts."""
-    view = BoxView(None, np.array([x, y]), yaw, yaw, bar)
-    if hand._in_the_way(view):
-        return False
-    half, a = np.array(hand.geo.box[:2]) / 2, np.radians(yaw)
-    turn = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-    hidden = hand.robot.rig["arm_shadow_mm"]
-    return not any(near(hidden, turn @ (half * np.array(s)) + [x, y], 10) for s in ((1, 1), (1, -1), (-1, 1), (-1, -1)))
+    return hand.seen_past_arm(BoxView(None, np.array([x, y]), yaw, yaw, bar), 10)
 
 
 def draw_layouts(name: str, n: int, seed: int, robot: Robot, task: dict) -> list[dict]:
@@ -420,13 +418,58 @@ def next_trial(a) -> tuple[Path, dict, int, list[dict]]:
     return folder, plan, len(done) + 1, done
 
 
+DIM, BUSY = 38.0, 0.8       # the mat this dark (lightness, 0-100) where a thing goes: turn a lamp there. Recognition worked at 45 and more. Load per core above which the arm may stutter
+
+
+def warnings(robot: Robot, layouts: list[dict], image) -> list[str]:
+    """What could spoil the coming trials, seen from here: spots of the mat that are too dark, a computer that is busy with something else."""
+    out = []
+    _, mat = _smooth_lab(image)
+    for i, lay in enumerate(layouts, 1):
+        for key in ("cube", "plate", "box", "peg", "flat", "tall"):
+            if key in lay:
+                u, v = np.round(robot.cam.project([[*robot.cam.from_robot(lay[key]), 0.0]])[0]).astype(int)
+                light = float(mat[np.clip(v, 0, mat.shape[0] - 1), np.clip(u, 0, mat.shape[1] - 1), 0]) / 2.55
+                if light < DIM:
+                    out.append(f"dim where the {CALLED.get(key, key)} of trial {i} goes (lightness {light:.0f}, wanted {DIM:.0f}): turn a lamp there")
+    load, cores = os.getloadavg()[0], os.cpu_count() or 1
+    if load > BUSY * cores:
+        out.append(f"this computer is busy (load {load:.0f} on {cores} cores): other programs may make the arm stutter")
+    return out
+
+
+class _Mute:
+    """Standard output that may go away. The trial belongs to the record, not to whoever started it: on 2026-12-30 a restarted helper page closed the pipe and the next line printed broke off a scored trial."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        try:
+            self.stream.write(text)
+        except (OSError, ValueError):
+            pass
+        return len(text)
+
+    def flush(self):
+        try:
+            self.stream.flush()
+        except (OSError, ValueError):
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
 def show_next(a):
     folder, plan, i, _ = next_trial(a)
     check_frozen(plan)
     name, task = plan["task"], load_yaml(f"config/tasks/{plan['task']}.yaml")
     robot, _, _ = real_robot()
-    path = folder / f"{i:02d}_place.jpg"
-    cv2.imwrite(str(path), picture(robot, name, task, plan["layouts"][i - 1], robot.arm.frame("top")[0]), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    path, image = folder / f"{i:02d}_place.jpg", robot.arm.frame("top")[0]
+    cv2.imwrite(str(path), picture(robot, name, task, plan["layouts"][i - 1], image), [cv2.IMWRITE_JPEG_QUALITY, 90])
+    for text in warnings(robot, plan["layouts"], image) if i == 1 else []:
+        print(f"note: {text}")
     print(f"trial {i} of {plan['n']}: put the things where {path.relative_to(ROOT)} shows, take your hands away, then run\n"
           f"  python tools/trials.py go {a.folder}")
 
@@ -456,11 +499,11 @@ def go(a):
     done.append(line)
     write_rows(folder, "real", done)                        # from here on the trial counts, whatever happens
     record.write(place, brain=LocalBrain(), rig=robot.rig, task=task, table=table, sim=not real, trial=i, plan=folder.name)
-    start = time.monotonic()
+    start, sys.stdout = time.monotonic(), _Mute(sys.stdout)
     try:
         with Film(place) if real else _no_film():
             line["program"] = attempt(robot, name, task, place)
-    except (SkillError, SafetyError, Unreachable, MotionFault, RuntimeError) as exc:
+    except Exception as exc:
         line["error"] = f"{type(exc).__name__}: {exc}"
     except KeyboardInterrupt:
         line["error"] = "stopped by hand"

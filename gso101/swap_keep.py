@@ -80,8 +80,8 @@ class Keeper(Swapper):
         self.stood = None                       # where the bar last stood on the table
 
     # ---- photos ----
-    def look(self):
-        scene, view = super().look()
+    def look(self, home: bool = False):
+        scene, view = super().look(home)
         if view is not None:
             self._noticed(scene, view)
         return scene, view
@@ -95,6 +95,10 @@ class Keeper(Swapper):
                 self.before = self.clutter
             sides = [a for a in (abs(self.away), -abs(self.away)) if not self._hides(view.xy_mm, a)] or [abs(self.away)]
             self.away = max(sides, key=lambda a: min(self._side_gap(view.xy_mm, a), SWEEP))        # if both are wide enough, go left; if neither, take the wider one
+
+    def _way_home_clear(self, view) -> bool:
+        """Between swaps nobody is there to help, so the photo has to show the whole table, a dropped bar included: from the ready pose the arm would hide part of it and be taken for another thing itself. Turn aside as before."""
+        return False
 
     def _hides(self, xy, away: float, half: float = 36.0) -> bool:
         """Whether the arm, moved aside towards away, hides something standing at xy. half is how far that thing extends from its middle, plus some margin; the default is for the box."""

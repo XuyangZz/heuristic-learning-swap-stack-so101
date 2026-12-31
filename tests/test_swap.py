@@ -14,7 +14,7 @@ from gso101.brain import BrainError, GeminiBrain
 from gso101.checks import base_shift
 from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits, load_yaml
 from gso101.drag import BoxTrack
-from gso101.kinematics import PAN_AXIS_X, Unreachable
+from gso101.kinematics import FIXED_FACE_X, PAN_AXIS_X, Unreachable
 from gso101.skills import Robot, SkillError
 from gso101.slot_eye import SURE, SlotEye
 from gso101.slots import SIDES, BoxView, Slots, close_up, look_at_box, other, shade
@@ -108,6 +108,15 @@ def test_reads_real_photos_without_any_sticker(rig, slots_task, name, bar, yaw):
     assert dark[bar] < 8 and dark[other(bar)] > 11
 
 
+@pytest.mark.parametrize("name, bar, box, yaw", [("pink", "right", (217, 92), -24), ("all_lamps", "left", (184, -98), -26)])
+def test_reads_the_photos_that_stopped_the_scored_runs(rig, slots_task, name, bar, box, yaw):
+    """Real desk, 2026-12-30. One lamp off: in the dim part of the mat white comes out pink and only a corner of the box counted as white, outline match 0.75. All lamps on: the empty slot has no shadow left and looked as white as the bar."""
+    folder = ROOT / "tests/data/slots"
+    scene = Scene(cv2.imread(str(folder / f"{name}.jpg")), Table.load(folder / "table_20261230.json").camera, rig)
+    view = look_at_box(scene, slots_task)
+    assert view is not None and view.bar == bar and np.hypot(*(view.xy_mm - box)) < 2 and abs(view.yaw_deg - yaw) < 3, scene.notes
+
+
 def test_strong_close_up_makes_the_empty_slot_stand_out(rig, slots_task):
     """In the original the empty slot is only a tenth darker than the box top, and Gemini got it wrong once. The close-up shown to it must make the empty slot clearly grey and keep the bar white."""
     folder = ROOT / "tests" / "data" / "slots"
@@ -146,6 +155,51 @@ def test_checks_before_the_first_move_that_the_box_is_not_in_the_way(slots_task,
         assert view is None and "move the slot box" in scene.notes[-1] and robot.arm.state()["ref"] == before
         said = []
         assert SwapRunner(robot, LocalSwapBrain(), slots_task, say=said.append).step() == "stopped" and "move the slot box" in said[-1]
+    world.close()
+
+
+@pytest.mark.parametrize("box, bar", [((187.0, -112.0, -89.0), "left"), ((220.0, 92.0, -4.0), "right"), ((177.0, -117.0, -67.0), "right")])
+def test_goes_straight_to_the_box_and_straight_home(slots_task, box, bar):
+    """In the scored runs of 2026-12-30 the arm first swung 60 degrees to the left for a second photo, whichever side the box was on, and again before folding. The first photo shows all it needs: from rest to the box and back, nothing else."""
+    world, robot = bench(slots_task, box=box, bar=bar)
+    robot.start()
+    folded, snap = [], robot.snap
+    robot.snap = lambda hidden: (folded.append(robot.at_rest()), snap(hidden))[1]
+    run = SwapRunner(robot, LocalSwapBrain(), {**slots_task, "to": "other", "wrist_sides": [1]}, **QUIET)
+    assert run.run(10) == "done" and world.seated_in() == other(bar) and robot.at_rest()
+    turned = -np.array([row[1] for row in robot.arm._trail])                 # the base joint, left positive
+    there = float(np.degrees(np.arctan2(box[1], box[0] - PAN_AXIS_X)))
+    assert folded == [True, True] and (np.sign(there) * turned).min() > -4 and (np.sign(there) * turned).max() < abs(there) + 9, (folded, turned.min(), turned.max())
+    world.close()
+
+
+def test_turns_aside_only_when_the_photo_from_rest_is_not_enough(slots_task, monkeypatch):
+    """The folded arm's photo shows the box but not which slot the bar is in: then it takes the second look."""
+    world, robot = bench(slots_task, box=(190.0, -110.0, -60.0), bar="left")
+    robot.start()
+    hand, seen = Swapper(robot, slots_task), []
+
+    def unclear_at_first(scene, task):
+        view = look_at_box(scene, task)
+        seen.append(1)
+        return dataclasses.replace(view, bar=None, note="both slots look alike") if len(seen) == 1 else view
+
+    monkeypatch.setattr("gso101.swap.look_at_box", unclear_at_first)
+    view = hand.look()[1]
+    assert view.bar == "left" and len(seen) == 2 and robot.arm.state()["ref"][0] < -50
+    world.close()
+
+
+def test_unfolding_keeps_clear_of_what_stands_in_the_way(swap_bench, slots_task):
+    """Rising and turning at once is only done where the hand passes well above or beside the box; with something tall right beside the folded gripper it is not."""
+    world, robot = bench(slots_task, box=(190.0, -110.0, -60.0), bar="left")
+    robot.start()
+    hand = Swapper(robot, slots_task)
+    view = hand.look()[1]
+    *_, above = hand.plan(view, "right")
+    path = robot.unfold(above, hand._things(view))
+    assert path is not None and np.allclose(path[-1], above) and np.abs(np.diff(np.vstack([robot.rig["arm"]["rest_deg"], *path]), axis=0)).max() < 12
+    assert robot.unfold(above, [*hand._things(view), (215.0, -25.0, 20.0, 70.0)]) is None
     world.close()
 
 
@@ -447,16 +501,66 @@ def tilts(monkeypatch, world) -> list:
 
 @pytest.mark.parametrize("across", [9.0, 7.0, -9.0])
 def test_stops_at_once_when_a_finger_lands_on_the_bar(swap_bench, slots_task, monkeypatch, across):
-    """The box was bumped a few mm after the photo, so a finger lands on top of the bar. The base just stands there and lifts if pressed on: stop at first touch, lift, say why, take a new photo and carry on."""
+    """The box was bumped a few mm after the photo and the wrist camera does not see it, so a finger lands on top of the bar. The base just stands there and lifts if pressed on: stop at first touch, lift, say why, take a new photo and carry on."""
     world, robot = swap_bench(loose_base=2.7)
     hand, rocked = Swapper(robot, slots_task), tilts(monkeypatch, world)
+    monkeypatch.setattr(Swapper, "_sight", lambda self, view: None)
     view = hand.look()[1]
     a = np.radians(view.yaw_deg)
+    wrong = dataclasses.replace(view, xy_mm=np.asarray(view.xy_mm, float) + across * np.array([-np.sin(a), np.cos(a)]))
     with pytest.raises(SkillError, match="fingers stopped") as stop:
-        hand.move(dataclasses.replace(view, xy_mm=np.asarray(view.xy_mm, float) + across * np.array([-np.sin(a), np.cos(a)])), "right")
+        hand._grasp(wrong, "right")
     assert stop.value.code == "blocked" and not robot.holding and max(rocked) < 0.4, max(rocked)
     hand.move(hand.look()[1], "right")
     assert world.seated_in() == "right"
+
+
+@pytest.mark.parametrize("across", [7.0, -7.0])
+def test_steps_aside_when_a_finger_lands_on_the_bar(swap_bench, slots_task, monkeypatch, across):
+    """No help from the wrist camera and the photo 7 mm off: going down in the same place again would end the same way, so it tries a little to one side, then to the other."""
+    world, robot = swap_bench(loose_base=2.7)
+    said = []
+    hand, rocked = Swapper(robot, slots_task, said.append), tilts(monkeypatch, world)
+    monkeypatch.setattr(Swapper, "_sight", lambda self, view: None)
+    view = hand.look()[1]
+    a = np.radians(view.yaw_deg)
+    hand.move(dataclasses.replace(view, xy_mm=np.asarray(view.xy_mm, float) + across * np.array([-np.sin(a), np.cos(a)])), "right")
+    assert world.seated_in() == "right" and sum("of there" in text for text in said) == (2 if across > 0 else 1) and max(rocked) < 0.4, said
+
+
+def beside_the_bar(world) -> float:
+    """The simulator's own answer: how much room there is between the fixed finger and the bar, mm. 5 is meant."""
+    bar, hand = world.data.body("bar"), world.data.body("gripper")
+    return float((hand.xmat.reshape(3, 3).T @ (bar.xpos - hand.xpos))[0] * 1000 - FIXED_FACE_X - 4)
+
+
+def at_closing(robot, world) -> list:
+    """Notes the room beside the fixed finger each time the hand is about to close on the bar."""
+    grip, seen = robot.arm.grip, []
+    robot.arm.grip = lambda pct, *a: (seen.append(beside_the_bar(world)) if pct == 0.0 else None, grip(pct, *a))[1]
+    return seen
+
+
+@pytest.mark.parametrize("across", [9.0, 6.0, -6.0, -9.0])
+def test_looks_down_before_gripping_and_goes_where_the_bar_really_is(swap_bench, slots_task, across):
+    """Photo and hand disagree by several mm (the real arm on 2026-12-30: 4 to 6 mm after a calibration made for task 3, with 5 mm beside each finger). Seen from the hand it is plain where the bar is."""
+    world, robot = swap_bench(loose_base=2.7)
+    hand = Swapper(robot, slots_task)
+    view, room = hand.look()[1], at_closing(robot, world)
+    a = np.radians(view.yaw_deg)
+    hand.move(dataclasses.replace(view, xy_mm=np.asarray(view.xy_mm, float) + across * np.array([-np.sin(a), np.cos(a)])), "right")
+    assert world.seated_in() == "right" and len(room) == 1 and abs(room[0] - 5) < 2.5, room
+    assert hand.guided and abs(np.hypot(*hand.sighted[:2]) - abs(across)) < 3.5, hand.sighted
+
+
+def test_goes_by_the_photo_once_a_bent_wrist_camera_has_misled_it(swap_bench, slots_task):
+    """The camera was knocked further askew than it can tell. A finger comes down on the bar: it lifts and grips where the photo puts the box, and does not ask that camera again."""
+    world, robot = swap_bench(loose_base=2.7)
+    said = []
+    hand = Swapper(robot, slots_task, said.append)
+    hand.eye.cam.turn = cv2.Rodrigues(np.radians([0.0, -4.0, 0.0]))[0] @ hand.eye.cam.turn
+    hand.move(hand.look()[1], "right")
+    assert world.seated_in() == "right" and hand.askew and any("where the photo puts the box" in text for text in said), said
 
 
 def test_a_sticky_moment_in_the_air_is_not_a_landing(swap_bench, slots_task, monkeypatch):
@@ -624,16 +728,9 @@ def test_corrects_a_joint_that_stopped_short_on_the_way_down(swap_bench, slots_t
     monkeypatch.setattr(robot, "_go", short)
     view = hand.look()[1]
     off.clear()
-    grip = robot.arm.grip
-
-    def before_closing(pct, *a):
-        if off and pct == 0.0 and len(off) == 1:
-            off.append(hand.kin.point(hand._calm(), hand.wide)[:2] - hand.plan(view, "right")[0])
-        return grip(pct, *a)
-
-    monkeypatch.setattr(robot.arm, "grip", before_closing)
+    room = at_closing(robot, world)
     hand.move(view, "right")
-    assert world.seated_in() == "right" and np.hypot(*off[1]) < 2.5, off
+    assert world.seated_in() == "right" and off and abs(room[0] - 5) < 2.5, room
 
 
 def test_uses_the_other_wrist_side_when_allowed(swap_bench, slots_task):
@@ -669,10 +766,13 @@ def test_job_runs_and_is_recorded(swap_bench, slots_task, tmp_path):
     assert len(list(tmp_path.glob("*.jpg"))) == 2
 
 
+@pytest.mark.parametrize("wrist", [True, False])
 @pytest.mark.parametrize("by", [9.0, -9.0])
-def test_finds_the_box_again_when_someone_moved_it_after_the_photo(swap_bench, slots_task, tmp_path, monkeypatch, by):
-    """Someone bumps the box 9 mm after the photo: stop when a finger lands on the bar, lift, take a new photo and finish the swap by itself."""
+def test_finds_the_box_again_when_someone_moved_it_after_the_photo(swap_bench, slots_task, tmp_path, monkeypatch, by, wrist):
+    """Someone bumps the box 9 mm after the photo. The wrist camera sees it before gripping; without that, stop when a finger lands on the bar, lift, take a new photo and finish the swap by itself."""
     world, robot = swap_bench(loose_base=2.7)
+    if not wrist:
+        monkeypatch.setattr(Swapper, "_sight", lambda self, view: None)
     run = SwapRunner(robot, LocalSwapBrain(), slots_task, tmp_path, **QUIET)
     move, moved, rocked = run.hand.move, [], tilts(monkeypatch, world)
 
@@ -687,7 +787,10 @@ def test_finds_the_box_again_when_someone_moved_it_after_the_photo(swap_bench, s
     monkeypatch.setattr(run.hand, "move", bumped)
     assert run.run() == "done" and world.seated_in() == "right" and max(rocked) < 0.4
     logs = [json.loads(p.read_text()) for p in sorted(tmp_path.glob("*_move.json"))]
-    assert [e["ok"] for e in logs] == [False, True] and "fingers stopped" in logs[0]["result"]
+    if wrist:
+        assert [e["ok"] for e in logs] == [True] and np.hypot(*logs[0]["photo_off"][:2]) > 5
+    else:
+        assert logs[-1]["ok"] and (len(logs) == 1 or "fingers stopped" in logs[0]["result"])
 
 
 @pytest.mark.parametrize("answer, to", [(("right", "move", "left"), "other"), (("unclear", "ask_human", "none"), "other"), (("left", "move", "right"), "left"),

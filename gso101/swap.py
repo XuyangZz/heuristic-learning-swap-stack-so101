@@ -34,7 +34,7 @@ from .config import wrist_mount
 from .drag import BoxTrack
 from .kinematics import PAN_AXIS_X, Unreachable, grasp_point
 from .safety import SafetyError, densify
-from .skills import READY_DEG, Robot, SkillError
+from .skills import NOOK, READY_DEG, Robot, SkillError
 from .slot_eye import SURE, SlotEye
 from .slots import SIDE_NAMES, BoxView, Slots, look_at_box
 from .wrist import WristCam
@@ -43,7 +43,6 @@ MAX_TILT = 3.0          # the gripper may tilt at most this many degrees; more, 
 ROUNDS = 2              # rounds to try at most; each starts by going back to the original slot and realigning
 ASIDE_DEG = 60.0        # the arm turns this way (left) for photos. The camera stand is on the left, and turning left is farthest from the box
 NEAR_DEG = 2.5          # on long moves, joints within this many degrees count as arrived. Waiting for every joint to settle can take a second or two (task 3 moves the same way, fine on the real arm)
-NOOK = (79.0, 117.0)    # wrist camera nearer the base axis than the first and lower than the second hits the arm's own base. It hit at 74 and 112 on the real arm (measured in task 3); 5 mm spare
 FEET_HIDDEN = (-17.0, 12.0)     # with the arm pointing this way (degrees, left positive) both feet of the base are hidden, so lifting cannot be seen
 START_SWEEP = (226.0, 24.0)     # where the fingers sweep low when lifting from rest: this far straight ahead and this far to each side (mm), 14 mm margin included
 # inserting: aim, drop gently onto the slot mouth, push a little inward, and go to the bottom only once the hand has sunk
@@ -59,6 +58,10 @@ HOVER = 3.0             # stop this high (mm) above the slot mouth to look down
 CROSS = 0.2             # the arc dropping into the mouth is exactly on target this far (mm) below the mouth plane
 PUSH = 6.0              # when stopping precisely, nudge by at most this many degrees
 CARRY = 15.0            # when moving aside for a photo while holding the bar, lift this many mm higher than usual
+SIDESTEP = 4.0          # a finger landed on the bar and the wrist camera is no help: try this far (mm) to one side of where the photo puts it, then to the other
+BESIDE = 1.5            # before closing the hand may be this far (mm) off across the bar by the joint readings; if more, nudge it over first
+SPARE = (3.0, 2.0)      # gripping this far (mm along the bar, degrees) off does not matter
+SIGHT = (14.0, 8.0)     # looking down before gripping: photo and wrist camera may disagree by at most this much (mm, degrees); beyond it an edge was confused
 # when pulling the bar out
 SNUG = 3.0              # when pushing the box, go this far (mm) past first contact so the wall lies completely flat against the bar
 KEEP_ON = 1.0           # keep pushing sideways this far (mm) while pulling up. More, and a light box on a sticky mat tips over
@@ -110,6 +113,9 @@ class Swapper:
         self.bar = self.mark = None             # (rotation, translation) of the bar in camera coordinates and the middle of its bottom edge, seen right after gripping. Without them the wrist camera is no use
         self.foot = self.local                  # middle of the bar's bottom edge on the hand, computed when gripping
         self.away = ASIDE_DEG                   # which way the arm moves aside for photos; negative is to the right
+        self.box: BoxView | None = None         # the box in the photo the last swap started from
+        self.guided = self.askew = False        # the last grip went by the wrist camera; that led a finger onto the bar, so from now on only the photo counts
+        self.sighted: list[float] | None = None         # how far off the photo was as seen by the wrist camera before gripping: mm forward, mm left, degrees; logged too
         self.left_at = None                     # where it last let go: (middle of the bar, closing direction)
 
     # ---- helpers ----
@@ -176,22 +182,64 @@ class Swapper:
         if np.abs(robot._ref()[:5] - pose).max() > 1.0:
             robot._go(self._approach(pose, local), tol=READY_DEG)
 
-    def look(self):
-        """Turn the arm aside and take a photo; returns (photo, what was seen). While still at rest, first make sure that raising the hand will not hit the slot box, and do not move if it would."""
-        if self.robot.at_rest():
-            scene = self.robot.snap(self.robot.rig["arm_shadow_mm"])
+    def look(self, home: bool = False):
+        """Take a photo that shows the box; returns (photo, what was seen).
+
+        Folded, or in the ready pose on the way there, the arm hides only what is right in front of it. So the photo is taken from there, and
+        the arm turns aside for another one only if this one does not show the box or which slot the bar is in: in ten scored
+        runs on the real arm the second photo never changed anything (at most 1.4 mm and 2.5 degrees), it only cost two swings to the left.
+        home says nothing is left to do but this check: fold the arm straight away and look from there.
+        While still at rest, first make sure that raising the hand will not hit the slot box, and do not move if it would.
+        """
+        robot, start = self.robot, self.robot.at_rest()
+        known = None if start else self.whereabouts()
+        if known is not None and not robot.holding and self.seen_past_arm(known) and self._way_home_clear(known):
+            robot.fold(self._things(known)) if home else robot.ready()
+        elif not start:
+            known = None                                            # from here it may be hidden: aside straight away
+        if start or known is not None:
+            scene = robot.snap(robot.rig["arm_shadow_mm"])
             view = look_at_box(scene, self.task)
-            self._noticed(scene, view)
-            if view is None or self._in_the_way(view):
-                scene.notes.append("the arm has not moved. Please move the slot box a little away from the folded gripper, to the left or to the right")
-                return scene, None
+            if start:
+                self._noticed(scene, view)
+                if view is None or self._in_the_way(view):
+                    scene.notes.append("the arm has not moved. Please move the slot box a little away from the folded gripper, to the left or to the right")
+                    return scene, None
+            if view is not None and view.bar:
+                return scene, view
         self.aside()
-        scene = self.robot.snap(self.shadow())
+        scene = robot.snap(self.shadow())
         return scene, look_at_box(scene, self.task)
 
+    def whereabouts(self) -> BoxView | None:
+        """Where the box was last known to be: by the hand's own reckoning after a swap, else in the photo before it."""
+        if self.box is None or len(self.seats) < 2:
+            return self.box
+        left, right = self.seats["left"], self.seats["right"]
+        return replace(self.box, xy_mm=(left.xy + right.xy) / 2, yaw_deg=float(np.degrees(np.arctan2(left.along[1], left.along[0]))))
+
+    def _corners(self, view: BoxView) -> np.ndarray:
+        a, (l, w, _) = np.radians(view.yaw_deg), self.geo.box
+        turn = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        return np.array([[x, y] for x in (-l / 2, l / 2) for y in (-w / 2, w / 2)]) @ turn.T + np.asarray(view.xy_mm, float)
+
+    def seen_past_arm(self, view: BoxView, margin: float = 5.0) -> bool:
+        """Whether a box standing there is in full view of the overhead camera with the arm folded or in the ready pose, and out of the way of the fingers when it folds or rises."""
+        hidden = np.array(self.robot.rig["arm_shadow_mm"], np.float32)
+        return not self._in_the_way(view) and all(cv2.pointPolygonTest(hidden, (float(x), float(y)), True) < -margin for x, y in self._corners(view))
+
+    def _way_home_clear(self, view: BoxView) -> bool:
+        """Whether the arm may go from above the box to the ready pose. The unattended version checks other things on the table."""
+        return True
+
+    def _things(self, view: BoxView | None) -> list:
+        """What stands on the table, for Robot.unfold: (x, y, radius, height). 5 mm added all round: the box is light and the photo may be that far off against the hand."""
+        return [] if view is None else [(*view.xy_mm, float(np.hypot(*self.geo.box[:2])) / 2 + 5, self.geo.box[2] + self.geo.proud + 5)]
+
     def _approach(self, q_to, local) -> list:
-        """The way to a point above q_to at travel height."""
-        return self.robot._hover_path(q_to, local)
+        """The way to a point above q_to at travel height. From rest straight there, rising and turning at once, if that keeps clear of the box."""
+        straight = self.robot.unfold(q_to, self._things(self.box)) if self.robot.at_rest() and self.box is not None else None
+        return straight or self.robot._hover_path(q_to, local)
 
     def _noticed(self, scene, view: BoxView | None) -> None:
         """A picture taken while the arm is still folded and hides nothing. The unattended version uses it to note where other things are."""
@@ -215,7 +263,8 @@ class Swapper:
             raise SkillError("unclear", view.note or "cannot tell which slot the bar is in")
         if to == view.bar:
             raise SkillError("same", f"the bar is already in the {SIDE_NAMES[to]}")
-        self._grasp(view, to)
+        self.box, self.seats = view, {}
+        self._take(view, to)
         lowest, self.sunk, self.seen, self.rock = np.inf, [], [], []
         for turn in range(1, ROUNDS + 1):
             home = self._draw(view, lowest)
@@ -273,6 +322,26 @@ class Swapper:
         x, y, z = p + r @ self.lens
         return float(np.hypot(x - PAN_AXIS_X, y)) if z < NOOK[1] else np.inf
 
+    def _take(self, view: BoxView, to: str) -> None:
+        """Grip the bar; when a finger comes down on it instead, lift and try again elsewhere at once, the hand is right above it. Going down in the same place again would end the same way."""
+        aside = [0.0, SIDESTEP, -SIDESTEP]                      # mm across the bar from where the photo puts it
+        while True:
+            off = aside[0]
+            a = np.radians(view.yaw_deg)
+            try:
+                return self._grasp(replace(view, xy_mm=np.asarray(view.xy_mm, float) + off * np.array([-np.sin(a), np.cos(a)])), to)
+            except SkillError as exc:
+                if exc.code not in ("blocked", "missed"):
+                    raise
+                if self.guided:                                 # the wrist camera led it there; it may have been knocked askew: from now on go by the photo
+                    self.askew, why = True, "Trying once more where the photo puts the box: the wrist camera may have been knocked askew"
+                else:
+                    aside.pop(0)
+                    if not aside:
+                        raise
+                    why = f"Trying {SIDESTEP:.0f} mm to the {'left' if aside[0] > 0 else 'right'} of there"
+                self.say(f"{exc}. {why}")
+
     def _grasp(self, view: BoxView, to: str, way=None):
         """Grip the part of the bar that sticks out of the box. The moving finger pushes the bar, box and all, against the fixed finger, so the box moves a few mm. way is an already computed (grip point, closing direction, hover pose)."""
         robot, geo, f = self.robot, self.geo, self.feel
@@ -283,6 +352,13 @@ class Swapper:
             robot._go(path, tol=NEAR_DEG)       # straighten out what little remains on the way down
         except SafetyError as exc:
             raise SkillError("path", f"no feasible path to above the slot box: {exc}") from exc
+        self.guided = False
+        if way is None and not self.askew and (seen := self._sight(view)) is not None:
+            try:
+                xy, yaw, hover = self.plan(seen, to)
+                self.guided = True
+            except SkillError:                  # at the edge of the reach: stay with the photo
+                pass
 
         def back_off():
             q = robot._ref()[:5]
@@ -300,6 +376,13 @@ class Swapper:
             back_off()
             raise SkillError("blocked", f"the fingers stopped {at:.0f} mm above the table instead of the planned {tip:.0f} mm; they may be pressing on the bar or the box")
         self.mark = self.bar = None
+        across = np.array([np.cos(np.radians(yaw)), np.sin(np.radians(yaw))])
+        beside = (self.kin.point(self._q(), self.wide)[:2] - xy) @ across
+        if abs(beside) > BESIDE:                # a joint stopped short: a finger would close on the box or push it along
+            try:
+                self.arm.settle(self._keep_elbow(xy, f["above_mm"], yaw, self._here(), self.wide), 0.3, 1.0, PUSH)
+            except Unreachable:
+                pass
         self.arm.grip(0.0, 0.4)
         gap = robot._gap()
         if not geo.bar[1] - 3 < gap < geo.bar[1] + 5:
@@ -308,6 +391,40 @@ class Swapper:
             raise SkillError("missed", f"the fingers closed to {gap:.0f} mm apart but the bar is {geo.bar[1]:.0f} mm thick, not gripped properly")
         robot.holding = {"name": "white bar", "width_mm": geo.bar[1], "tip_mm": tip, "side_mm": f["side_mm"], "y_mm": 0.0}
         self.arm.comply()           # do not leave force on the hand
+
+    def _sight(self, view: BoxView) -> BoxView | None:
+        """With the open hand above the box, look down once: where the box is as the hand sees it. None if it cannot tell, or if it is too far from where the photo put it to be true.
+
+        Ten scored runs on 2026-12-30: photo and hand disagreed by 4 to 6 mm (a calibration made for task 3 had squeezed the picture sideways), and there are only 5 mm beside each finger.
+        Once a joint stopped short on top of that, and a finger came down on the bar.
+        Across the bar the wrist camera is believed in full, there the room is short. Along the bar and in heading the photo is good enough, so only what goes beyond SPARE is
+        taken over: a wrist camera pulled askew by its cable then does less harm.
+        """
+        self.sighted = None
+        if self.eye is None:
+            return None
+        got = self._shot()
+        if got is None:
+            return None
+        image, q = got
+        p, r = self.kin.pose(q)
+        a, centre = np.radians(view.yaw_deg), np.asarray(view.xy_mm, float)
+        along = np.array([np.cos(a), np.sin(a)])
+        sign = float(np.sign(r[:2, 1] @ along)) or 1.0                         # the eye's box x axis points to the camera end of the hand
+        found = self.eye.above(image, r, p, [*centre, float(self.robot.env.surface.z(*centre)) + self.geo.box[2]], np.arctan2(*(sign * along)[::-1]), self.geo.y(view.bar) * sign)
+        if found is None:
+            self.say("the wrist camera cannot see the box clearly before gripping; going by the photo")
+            return None
+        at, yaw = found
+        off, turned = at[:2] - centre, (np.degrees(yaw) - view.yaw_deg + 90) % 180 - 90
+        self.sighted = [round(float(v), 1) for v in (*off, turned)]
+        if np.hypot(*off) > SIGHT[0] or abs(turned) > SIGHT[1]:
+            self.say(f"the wrist camera puts the box {np.hypot(*off):.0f} mm and {turned:.0f} degrees from where the photo does; not trusting it")
+            return None
+        less = lambda v, spare: np.sign(v) * max(abs(v) - spare, 0.0)
+        across = np.array([-along[1], along[0]])
+        shift = across * (off @ across) + along * less(off @ along, SPARE[0])
+        return replace(view, xy_mm=centre + shift, yaw_deg=view.yaw_deg + less(turned, SPARE[1]))
 
     def _wrist_side(self, yaw: float, places) -> int:
         """Which way to turn the wrist for gripping. The angle is about plus or minus 90 degrees plus how far the slot is off "facing the base", and must stay within the limits.
@@ -485,6 +602,17 @@ class Swapper:
 
         Returns None if the camera is not calibrated or cannot be read: the hand is holding the bar and must not stop there because of one missed look.
         """
+        got = self._shot()
+        if got is None:
+            return None
+        image, q = got
+        p, r = self.kin.pose(q)
+        centre = seat.xy - seat.across * self.geo.y(side)
+        centre = [*centre, float(self.robot.env.surface.z(*centre)) + self.geo.box[2]]
+        return image, r, p, centre, np.arctan2(seat.along[1], seat.along[0]), float(np.sign(r[:2, 1] @ seat.along)), q
+
+    def _shot(self):
+        """A wrist picture taken once the hand is still, ready for the eye, and the joint readings at the time. None if there is no calibrated camera or it cannot be read."""
         if self.eye is None:
             return None
         still = self.arm.now()
@@ -495,15 +623,9 @@ class Swapper:
             except (KeyError, OSError, RuntimeError, TimeoutError):
                 return None
             if stamp >= still:                                              # must be taken after the hand has stopped
-                break
+                return self.eye.paint(image), self._calm()
             self.arm.idle(0.03)
-        else:
-            return None
-        q = self._calm()
-        p, r = self.kin.pose(q)
-        centre = seat.xy - seat.across * self.geo.y(side)
-        centre = [*centre, float(self.robot.env.surface.z(*centre)) + self.geo.box[2]]
-        return self.eye.paint(image), r, p, centre, np.arctan2(seat.along[1], seat.along[0]), float(np.sign(r[:2, 1] @ seat.along)), q
+        return None
 
     def _first_look(self, seat: Seat, side: str):
         """Right after gripping, with the bar still on the slot floor, look once and note its position in camera coordinates; it stays there while held. How crooked the camera sits is measured at the same time.

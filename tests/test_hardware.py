@@ -275,6 +275,16 @@ def test_a_refusal_raises(arm, rusty):
         bus.positions()
 
 
+def test_the_gripper_holding_something_is_not_reported_as_trouble(arm, caplog):
+    """It happened nine times in ten scored runs on 2026-12-30 and looked like a fault."""
+    bus, servos = arm
+    for status in (0x20, 0x20, 0):
+        servos.status[6] = status
+        bus.positions()
+    said = [r.getMessage() for r in caplog.records]
+    assert len(said) == 2 and "normal" in said[0] and not any("alarm" in s for s in said), said
+
+
 def test_an_alarm_is_logged_once_per_change(arm, caplog):
     bus, fake = arm
     caplog.set_level(logging.INFO, logger="gso101.hardware")

@@ -27,17 +27,19 @@
 | 任务 | 发布版的结果 |
 |---|---|
 | 1 · `cube_plate` | 相机被挪动过，重新标定后用 Gemini 成功 1 次 |
-| 2 · `slot_swap` | 换槽 4 次全成功（规则版 3 次，Gemini 1 次） |
+| 2 · `slot_swap` | v1.1 版**随机摆放记分 10 题成 9 题**（`results/20261230_223903_slot_swap`），没成的一题是被我们自己的辅助网页打断的。在那之前换槽 4 次全成功 |
 | 3 · `ring_stack` | 第二晚，做了 `check_wrist.py` 和 `--practice aim` 之后，两个环都一次套上（一轮）。故意瞄偏 6 mm 时，高环被柱子撬歪约 15 度，放下摆平，重夹夹空一次，之后套上 |
 | `anything` | 没跑 |
 
-每项只有几次，还不是成功率，见[记分试验](#记分试验)。
+只有任务二的 10 题算成功率，其余每项只有几次，见[记分试验](#记分试验)。
+
+**那之后代码又改了，这一版还没上过真机。** 任务二、三现在直接过去、直接收回，不再转到一边拍第二张照片；任务二夹之前先用腕部相机看一眼。仿真结果：任务二 120 次全成（其中 80 次故意让照片和手差 5 mm 左右），任务三 32 次全成。查到了什么、改了什么，见 [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md)。
 
 已知缺口：
 
 - **环顶在柱顶、左右找洞的动作，在真机上一次也没触发过**，只在仿真里验证过。
 - **刚放下的环重新夹可能夹空**：松手时它会滑开几毫米，程序仍按放下的位置去夹。
-- **照片和机械臂可能差几毫米**（第一晚桌子一侧差 6 mm），足以让抓取失败。`tools/check_wrist.py` 会显示，`--practice aim` 能修正（真机上修完剩 0.8 mm）。
+- **照片和机械臂可能差几毫米**（第一晚桌子一侧差 6 mm），足以让抓取失败。`tools/check_wrist.py` 会显示，`--practice aim` 能修正（真机上修完剩 0.8 mm）。不过 `aim` 是给套环做的：在作者的机械臂上，做完后任务二的盒子反而偏了 4 到 6 mm。任务二夹之前会用腕部相机看一眼来补上，所以腕部相机要标定；没有标定或被碰歪时，它会往两边各挪一点再试。
 - **头顶照片里的高物体。** 标定纸平铺时定不出镜头中心，那次偏了 31 像素，套对的叠环会被读成“顺序错了”（两晚都是）。
 - 任务二经常提示腕部相机看不清盒子（4 次换槽出现 3 次），这时它靠头顶照片，结果没问题。
 - Gemini 可能看错照片（有一次把套着扁环的台柱当成空的），这时程序会请人处理。
@@ -268,7 +270,7 @@ uv run python tools/calibrate.py check                  # 存一张带坐标网�
 
 图里粗蓝线应当从底座中间穿过，折叠着的机械臂应当落在红框里（你的相机位置和作者不同的话，在 `config/rig.local.yaml` 里改 `arm_shadow_mm`）。
 
-**正常现象，不用管：** 远处的点可能被跳过（`did not feel the table`）；手指夹着方块时，终端一可能打印 `gripper (id 6) reports an alarm: status 0x20`，接着 `alarm cleared`（这是舵机的过载标志）。
+**正常现象，不用管：** 远处的点可能被跳过（`did not feel the table`）；手指夹着方块时，终端一会打印 `gripper: has held something for a while, its overload protection now limits the force (normal)`，这是舵机夹久了自己限力。
 
 **中途停下怎么办：** 如果停在 `cannot see the cube after putting it down`，先改善灯光（见“出问题时”），**把方块挪回左前方**（它现在可能正在机械臂要碰桌面的地方），再运行一次 `calibrate.py arm`。
 
@@ -489,7 +491,7 @@ uv run python tools/trials.py judge results/<文件夹> yes       # 或 no，可
 | 引导网页说纸不平，或停在“Stop here” | 纸卷了：压平，或在图案外面压住四角。三张照片都在 `runs/<时间>_camera/`。 |
 | `find_base.py` 说模型和照片对不上或定不下来 | 机械臂要折叠、不被遮挡、看得清；重新核对填的到底座的距离。 |
 | `calibrate.py arm` 最后显示 `error too large`（平均超过 3 mm 或最大超过 6 mm） | 桌上只留方块，核对 `cube_plate.yaml` 的尺寸，重做。 |
-| 找不到物体或说 unclear | 用绿色桌垫、避免强反光；任务二里可以关掉几盏灯，让空槽里有阴影（或在白条顶上贴一小块蓝胶带）。 |
+| 找不到物体或说 unclear | 用绿色桌垫，避免强反光和暗角；记分试验前 `tools/trials.py next` 会说哪些位置太暗。任务二如果分不出白条在哪个槽，关掉一盏灯让空槽里有阴影（或在白条顶上贴一小块蓝胶带）。 |
 | 方块明明在画面里，却报 `nothing of the right size on the table`（或 `no blob of the right colour and size`） | 反光把方块顶面照白了。挪开、调暗或挡住灯，或把方块挪出亮斑。机械臂校准时要改灯光本身：方块会被放到左右两边。 |
 | 以前能用，现在抓空（`after closing the finger gap is only 3 mm, cube was missed`） | 多半是相机、底座或桌垫动过了。运行 `tools/calibrate.py check`：蓝线不再穿过底座的话，把它挪回原处，或先停掉服务（第 9 步），重做第 5、6 步。 |
 | `calibrate_wrist.py`：只有 N 张照片看到了纸 | 纸要放在正前方，手悬到上方时腕部相机看得见。 |

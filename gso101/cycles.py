@@ -67,6 +67,7 @@ def cycle(robot, brain, task: dict, folder: Path | None, rng, say=print, steps: 
     """One round: put both rings on, check with a photo, then take them off and set them out again. Returns a record; ready says whether the next round can follow.
     If something fell over it tidies up by itself and goes on stacking; what was tidied is noted in tidied."""
     run, now = StackRunner(robot, brain, task, folder, None, say), robot.arm.now
+    run.ends = False                                                # the rings come straight off again
     start, tidied, history = now(), [], []
     for more in (True, False):
         try:

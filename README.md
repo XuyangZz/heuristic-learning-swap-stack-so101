@@ -30,11 +30,16 @@ arm on two evenings (December 29 and 30, 2026, the authors' desk):
 | Task | Result with this code |
 |---|---|
 | 1 · `cube_plate` | succeeded once with Gemini, after recalibrating a camera that had been moved |
-| 2 · `slot_swap` | 4 of 4 swaps (3 rule-based, 1 Gemini) |
+| 2 · `slot_swap` | **9 of 10 scored random layouts** with version v1.1 (`results/20261230_223903_slot_swap`); the tenth was broken off by our own helper page. Before that 4 of 4 swaps |
 | 3 · `ring_stack` | second evening, after `check_wrist.py` and `--practice aim`: both rings on at the first try (one run). Aimed 6 mm off on purpose, the post tipped the tall ring about 15°; it was set down, one regrip closed on nothing, and it went on at the next try |
 | `anything` | not run |
 
-These are a few runs each, not success rates; see [Scored trials](#scored-trials).
+Only the ten of task 2 are a success rate; the others are a few runs each, see [Scored trials](#scored-trials).
+
+**The code has changed since then and this version has not been on the arm yet.** Tasks 2 and 3 go straight to the work and
+straight home instead of swinging aside for a second photo, and task 2 looks with the wrist camera before it grips. In
+simulation: task 2 120 of 120 (80 of them with photo and hand about 5 mm apart on purpose), task 3 32 of 32. What was found and changed
+is in [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md).
 
 Known gaps:
 
@@ -43,7 +48,9 @@ Known gaps:
 - **Regripping a ring that was just set down can miss**: it slides several mm as the fingers open and is then gripped
   where it was put.
 - **Photo and arm can differ by several mm** (6 mm on one side of the desk the first evening), enough to miss a grip.
-  `tools/check_wrist.py` shows it and `--practice aim` corrects it (on the arm: 0.8 mm left afterwards).
+  `tools/check_wrist.py` shows it and `--practice aim` corrects it (on the arm: 0.8 mm left afterwards). `aim` is made for
+  the rings, though: on the authors' arm it left the slot box of task 2 off by 4 to 6 mm. Task 2 makes up for that with a look
+  of the wrist camera before gripping, so calibrate that camera; if it has none or was knocked, it tries a little to each side.
 - **Tall things in the overhead photo.** Sheets lying flat cannot pin down the lens centre; it came out 31 px off, and a
   correct stack on the post is read as "wrong order" (both evenings).
 - Task 2 often says the wrist camera cannot see the box clearly (3 of 4 swaps); it then relies on the overhead photo,
@@ -317,7 +324,7 @@ In that picture, the thick blue line should run through the middle of the base, 
 red outline (if your camera sits elsewhere than the authors', edit `arm_shadow_mm` in `config/rig.local.yaml`).
 
 **Normal, nothing to do:** a far point may be skipped (`did not feel the table`), and while the fingers hold the cube,
-terminal 1 may report `gripper (id 6) reports an alarm: status 0x20`, then `alarm cleared` (the servo's overload flag).
+terminal 1 reports `gripper: has held something for a while, its overload protection now limits the force (normal)`.
 
 **If it stops halfway** with `cannot see the cube after putting it down`, fix the light (see Troubleshooting), **put the
 cube back front left** (it may now lie where the arm touches the desk), and run `calibrate.py arm` again.
@@ -576,7 +583,7 @@ How the code got here: [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 | The guide says a sheet is not flat, or gets stuck | Paper curls: press it flat, or weigh the corners down outside the pattern. All three photos are saved in `runs/<time>_camera/`. |
 | `find_base.py`: model and photo disagree / cannot pin down | The arm must be folded, uncovered and clearly visible; re-check the typed distance to the base. |
 | `calibrate.py arm` ends with `error too large` (mean above 3 mm or worst above 6 mm) | Keep only the cube on the desk, check the sizes in `cube_plate.yaml`, and run it again. |
-| Objects are not found, or "unclear" | Use the green mat, avoid strong glare; for task 2, switch off some lights so the empty slot shows a shadow (or stick blue tape on top of the bar). |
+| Objects are not found, or "unclear" | Use the green mat, avoid strong glare and dark corners; before scored trials `tools/trials.py next` says which spots are too dark. If task 2 cannot tell which slot the bar is in, switch off a light so the empty slot shows a shadow (or stick blue tape on top of the bar). |
 | `nothing of the right size on the table` (or `no blob of the right colour and size`), though the cube is in view | Glare is washing out its top face. Move, dim or shade the light, or move the cube off the bright patch. During the arm calibration fix the light itself: the arm puts the cube down on both sides. |
 | Grasps miss on a rig that worked before (`after closing the finger gap is only 3 mm, cube was missed`) | The camera, the base or the mat has probably moved. Run `tools/calibrate.py check`: if the blue line no longer runs through the base, move it back, or shut down the service (step 9) and do steps 5 and 6 again. |
 | `calibrate_wrist.py`: only N pictures showed the sheet | The sheet must be straight ahead and visible to the wrist camera when the hand is above it. |

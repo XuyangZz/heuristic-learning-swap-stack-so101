@@ -231,8 +231,8 @@ def play_stack(screen, world, robot, task, times=None):
     run = Show(robot, LocalStackBrain(), task, confirm=lambda text: screen.say(text) or True, say=lambda text: None if text.startswith("[") else screen.say(text))
     look = run.hand.look
 
-    def seen():
-        scene, view = look()
+    def seen(home=False):
+        scene, view = look(home)
         run.shot = annotate_rings(scene, view, run.parts) if view is not None else scene.image
         return scene, view
 

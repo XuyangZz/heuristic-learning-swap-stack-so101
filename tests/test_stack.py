@@ -455,7 +455,7 @@ def test_a_crooked_ring_is_set_down_and_tried_again_nearby(rings_bench, monkeypa
     world, robot, hand = rings_bench()
     hang, picks, pick, looks, look, spots, down = Stacker.hang, [], Stacker.pick, [], Stacker.look, [], Stacker._set_upright
     monkeypatch.setattr(Stacker, "pick", lambda self, *a: (picks.append(a[0]), pick(self, *a))[1])
-    monkeypatch.setattr(Stacker, "look", lambda self, *a: (looks.append(1), look(self, *a))[1])
+    monkeypatch.setattr(Stacker, "look", lambda self, *a, **k: (looks.append(1), look(self, *a, **k))[1])
     monkeypatch.setattr(Stacker, "_set_upright", lambda self, name, xy: (spots.append(np.array(xy)), down(self, name, xy))[1])
 
     def once(self, peg, *a):
@@ -884,7 +884,7 @@ def test_moves_towards_the_side_that_was_lifted(rings_bench, monkeypatch):
 
     monkeypatch.setattr(Stacker, "hang", hang)
     monkeypatch.setattr(Stacker, "_level", lambda *a: True)
-    monkeypatch.setattr(Stacker, "look", lambda self, *a: (looks.append(1), look(self, *a))[1])
+    monkeypatch.setattr(Stacker, "look", lambda self, *a, **k: (looks.append(1), look(self, *a, **k))[1])
     view = hand.look()[1]
     looks.clear()
     assert hand.stack(view, "flat")["tries"] == 4 and not looks
@@ -895,7 +895,7 @@ def test_glances_at_the_peg_on_the_way_instead_of_turning_away(rings_bench, ring
     """No moving aside for a photo after a ring goes on: while the hand hovers above the next ring the overhead camera sees the post, and the check is made then. If the ring is not on the post after all, do not grab yet; photograph again."""
     world, robot, _ = rings_bench()
     looks, look = [], Stacker.look
-    monkeypatch.setattr(Stacker, "look", lambda self, *a: (looks.append(1), look(self, *a))[1])
+    monkeypatch.setattr(Stacker, "look", lambda self, *a, **k: (looks.append(1), look(self, *a, **k))[1])
     run = StackRunner(robot, LocalStackBrain(), rings_task, **QUIET)
     assert run.run(8) == "done" and world.stacked() == ["flat", "tall"] and len(looks) == 2, looks
     world, robot, _ = rings_bench()
@@ -912,6 +912,21 @@ def test_glances_at_the_peg_on_the_way_instead_of_turning_away(rings_bench, ring
     monkeypatch.setattr(Stacker, "stack", spoil)
     run = StackRunner(robot, LocalStackBrain(), rings_task, **QUIET)
     assert run.run(8) == "done" and world.stacked() == ["flat", "tall"] and spoiled, run.history
+
+
+def test_folds_straight_from_the_post_and_checks_from_there(rings_task):
+    """The arm used to swing 60 degrees aside to photograph the finished stack and only then folded. It folds straight away and looks from there."""
+    from sim.stack import bench
+    world, robot = bench(rings_task)
+    world.lay(**{n: tuple(robot.cam.from_robot(p)) for n, p in {"peg": (225.0, 70.0), "flat": (215.0, -65.0), "tall": (180.0, -125.0)}.items()})
+    robot.start()
+    folded, snap = [], robot.snap
+    robot.snap = lambda hidden: (folded.append(robot.at_rest()), snap(hidden))[1]
+    run = StackRunner(robot, LocalStackBrain(), rings_task, **QUIET)
+    assert run.run(10) == "done" and world.stacked() == ["flat", "tall"] and run.hand.rest() and robot.at_rest()
+    turned = -np.array([row[1] for row in robot.arm._trail])
+    assert folded == [True, True] and turned.max() < 35 and turned.min() > -55, (folded, turned.min(), turned.max())
+    world.close()
 
 
 def test_glance_flags_missing_peg_when_unblocked(rings_bench):

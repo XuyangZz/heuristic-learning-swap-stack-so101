@@ -63,16 +63,23 @@ def _clean(mask) -> np.ndarray:
     return cv2.morphologyEx(cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, k), cv2.MORPH_CLOSE, k)
 
 
+TINT = 0.2                  # a white thing may be tinted up to this share of its lightness, see pale in colour_masks
+
+
 def colour_masks(bgr) -> dict[str, np.ndarray]:
     """Separate the red and white regions.
 
     Glare on the mat has almost no colour, so white means "much lighter than the mat around it", not a fixed threshold.
+    pale also takes white things that come out tinted: over a green mat the camera's automatic white balance turns white
+    pink wherever the light is dim (redness 18 of a box lightness of 205, recorded 2026-12-30); a red thing has far more.
     """
     lab, mat = _smooth_lab(bgr)
     light, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
-    white = (light > mat[..., 0] + 38) & (np.abs(a) < 16) & (np.abs(b) < 20)
+    lighter = light > mat[..., 0] + 38
+    white = lighter & (np.abs(a) < 16) & (np.abs(b) < 20)
+    pale = lighter & (np.abs(a) < np.maximum(16, TINT * light)) & (np.abs(b) < np.maximum(20, TINT * light))
     red = (a > 25) & (a > b - 5)
-    return {"red": _clean(_pure(_clean(red), a / np.maximum(light, 1))), "white": _clean(white)}
+    return {"red": _clean(_pure(_clean(red), a / np.maximum(light, 1))), "white": _clean(white), "pale": _clean(pale)}
 
 
 def _pure(mask, purity, share: float = 0.6):

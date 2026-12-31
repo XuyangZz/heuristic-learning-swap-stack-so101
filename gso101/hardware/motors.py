@@ -13,6 +13,8 @@ log = logging.getLogger(__name__)
 BAUDRATE = 1_000_000
 TIMEOUT = 0.05  # s per transaction
 
+OVERLOAD = 0x20          # status bit: pushing hard for about 1.7 s, the servo cuts its own force. The gripper does so every time it holds something
+
 # Listed here so that a typo fails before it reaches the bus. rustypot uses the lower case.
 REGISTERS = (
     "Model_Number",
@@ -188,9 +190,14 @@ class ServoBus:
         if self._definition.refuses(status):
             raise RuntimeError(
                 f"{name} (id {servo_id}) refused {register}: status 0x{status:02x}")
-        if status == self._alarms.get(name, 0):
+        before = self._alarms.get(name, 0)
+        if status == before:
             return  # only changes are news: the control loop reads 50 times a second
         self._alarms[name] = status
+        if name == "gripper" and {status, before} == {0, OVERLOAD}:
+            log.warning("gripper: %s", "has held something for a while, its overload protection now limits the force (normal)" if status
+                        else "overload protection off again")
+            return
         if status:
             log.warning("%s (id %d) reports an alarm: status 0x%02x (seen at %s)",
                         name, servo_id, status, register)

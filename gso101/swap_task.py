@@ -129,7 +129,7 @@ class SwapRunner(Runner):
 
     def step(self) -> str:
         """Run one step. Returns continue / done / stopped."""
-        scene, view = self.hand.look()
+        scene, view = self.hand.look(home=bool(self.history) and self.history[-1]["ok"])           # after a good swap only the check is left
         self._check_last(view, scene.notes)
         if view is None:
             self._record("no_box", scene.image, {"notes": scene.notes})
@@ -177,7 +177,7 @@ class SwapRunner(Runner):
         except MotionFault as exc:
             entry["result"], status = f"stopped on a fault: {exc}", "stopped"
         self.history.append(entry)
-        self._record("move", picture, {**data, **{k: v for k, v in entry.items() if k != "box_mm"}, "sunk_mm": self.hand.sunk, "seen_mm": self.hand.seen, "rock_px": self.hand.rock})
+        self._record("move", picture, {**data, **{k: v for k, v in entry.items() if k != "box_mm"}, "photo_off": self.hand.sighted, "sunk_mm": self.hand.sunk, "seen_mm": self.hand.seen, "rock_px": self.hand.rock})
         self.say(("  done: fully in, released" if entry["ok"] else "  failed: ") + ("" if entry["ok"] else entry["result"]))
         if self.robot.holding or sum(not h["ok"] for h in self.history) >= 2:
             return "stopped"

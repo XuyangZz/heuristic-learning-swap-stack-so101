@@ -144,6 +144,7 @@ class StackRunner(Runner):
         super().__init__(robot, brain, task, folder, confirm, say)
         self.hand = Stacker(robot, task, say=lambda text: self.say("  " + text))
         self.ahead = None               # what comes next, known without another photo, see _next_view
+        self.ends = True                # nothing follows the last ring: fold straight away and check from there. The unattended rounds go on taking the rings off, so they turn this off
         self.parts, self.hand.keep = self.hand.parts, self._keep
         if self.folder:
             self.hand.journal = self.folder / "downs.jsonl"
@@ -170,7 +171,8 @@ class StackRunner(Runner):
 
     def step(self) -> str:
         """Run one step. Returns continue / done / stopped."""
-        scene, view = self.ahead or self.hand.look()
+        full = self.ends and bool(self.history) and self.history[-1]["ok"] and tuple(self.hand.felt or ()) == self.parts.order           # the hand felt the last ring go on: only the check is left
+        scene, view = self.ahead or self.hand.look(home=full)
         told, self.ahead = self.ahead is not None, None
         if view is None:
             self._record("not_ready", scene.image, {"notes": scene.notes})

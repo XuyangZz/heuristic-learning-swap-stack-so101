@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .kinematics import PAN_AXIS_X, TIP_Z, Gripper, Kinematics, Unreachable, grasp_point
+from .kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, Gripper, Kinematics, Unreachable, grasp_point
 from .safety import Envelope, SafetyError, Surface, densify
 from .table import Table
 from .vision import Found, Scene
@@ -34,6 +34,9 @@ LEAN_STEP = 30.0                            # putting down may lean this much mo
 ACROSS = 45.0                               # leaning, fingers closing off straight across the arm end up one higher than the other: up to this far off, the grip is
                                             # taken higher so that the lower tip clears the table (a box has a face within 45 degrees, a round thing needs none)
 ALIGN = 20.0                                # a box no further than this from straight across is simply taken straight across: the flat finger pads turn it square
+OVER_MM, BESIDE_MM = 12.0, 12.0             # unfolding straight towards the work, the hand passes this far above or beside everything standing on the table
+TURN_FROM = (0.0, 0.15, 0.3, 0.45, 0.6, 0.75)        # how much of the unfolding is done before the turn may start: the first that keeps clear
+NOOK = (79.0, 117.0)                        # wrist camera nearer the base axis than the first and lower than the second hits the arm's own base. It hit at 74 and 112 on the real arm; 5 mm spare
 
 
 def first_contact(command, actual) -> int | None:
@@ -236,6 +239,62 @@ class Robot:
                 path += self._vertical(q, p[:2], self._height(q, local, self._gap(), self.leaned), self.travel, local, self.kin.jaw_yaw_deg(q), self.leaned)
                 q = path[-1]
         return path + self._sweep(q, q_to, local, (0.0 if self.at_rest() else self.leaned, lean))
+
+    # ---- from rest straight to the work, and straight back ----
+    def _body(self, q, gap: float):
+        """Spots on the hand that could touch something, as (position, how thick it is there): both fingertips, the fingers half way up, the wrist camera."""
+        p, r = self.kin.pose(q)
+        spots = [((FIXED_FACE_X - 6.0, 0.0, TIP_Z), 8.0), ((FIXED_FACE_X + gap + 6.0, 0.0, TIP_Z), 8.0), ((0.0, 0.0, TIP_Z / 2), 20.0), (self._camera, 22.0)]
+        return [(p + r @ np.asarray(at, float), thick) for at, thick in spots]
+
+    def _clear(self, path, things, gap: float) -> bool:
+        """Whether the hand keeps clear of things all along the path, and its camera of the arm's own base. things are (x, y, radius, height) of what stands on the table."""
+        things = np.asarray(things, float).reshape(-1, 4)
+        for q in path:
+            body = self._body(q, gap)
+            for at, thick in body:
+                up = at[2] - float(self.env.surface.z(at[0], at[1])) - (0.0 if thick < 10 else thick)
+                if np.any((up < things[:, 3] + OVER_MM) & (np.hypot(at[0] - things[:, 0], at[1] - things[:, 1]) < things[:, 2] + thick + BESIDE_MM)):
+                    return False
+            camera = body[-1][0]
+            if camera[2] < NOOK[1] and np.hypot(camera[0] - PAN_AXIS_X, camera[1]) < NOOK[0]:
+                return False
+        return True
+
+    def unfold(self, q_to, things=(), gap: float | None = None) -> list | None:
+        """From rest to q_to in one movement: the arm rises and turns towards q_to at the same time, instead of first rising straight ahead.
+
+        The folded hand is low, so the turn starts only as far into the rise as it takes to keep clear of things, see _clear.
+        None if there is no such path; then rise straight ahead first, as _hover_path does. The way back is the same path reversed.
+        gap is how far the fingers are open on the way, as they are now if not given.
+        """
+        rest, ready, q_to = np.array(self.rig["arm"]["rest_deg"], float), self.ready_pose(), np.asarray(q_to, float)
+        rise, turn, gap = ready - rest, q_to - ready, self._gap() if gap is None else gap
+        for wait in TURN_FROM:
+            span = max(1.0 - wait, 1.2 * np.abs(turn).max() / np.abs(rise).max())            # no joint has to hurry
+            k = np.linspace(0, max(1.0, wait + span), 40)
+            part = np.clip((k - wait) / span, 0, 1)
+            path = rest + np.minimum(k, 1.0)[:, None] * rise + (part * part * (3 - 2 * part))[:, None] * turn
+            dense = densify(path)
+            try:
+                self.env.check(dense, gap)
+            except SafetyError:
+                continue
+            if self._clear(dense, things, gap):
+                return list(path[1:])
+        return None
+
+    def fold(self, things=()) -> None:
+        """Back to rest in one movement if the way is clear, else by way of the ready pose, see unfold."""
+        if self.holding or self.at_rest():
+            return self.rest()
+        back = self.unfold(self._ref()[:5], things)
+        if back is None:
+            return self.rest()
+        self._go([*back[-2::-1], self.rig["arm"]["rest_deg"]])
+        self.arm.grip(self.rig["arm"]["rest_gripper_pct"])
+        self.arm.relax()
+        self.leaned = 0.0
 
     # ---- reaching far: the hand leans outwards ----
     def _leans(self) -> tuple:

@@ -17,6 +17,7 @@ from .vision import Found, Scene, outline_points, _silhouette
 
 SIDES = ("left", "right")
 SIDE_NAMES = {"left": "left slot", "right": "right slot"}
+CLEAR = 0.93                # the box outline matching this well needs no second try
 
 
 def other(side: str) -> str:
@@ -82,9 +83,9 @@ class Slots:
         width = self.bar[1] + 2 * gap
         return replace(self, slot=(self.slot[0], width, self.slot[2]), wall=self.pitch - width)
 
-    def spec(self, top_only: bool = False) -> dict:
+    def spec(self, top_only: bool = False, colour: str = "white") -> dict:
         """Description for the generic detector. An empty slot is dark, so the box is filled in solid from its outline."""
-        return {"colour": "white", "fill": True, "min_score": 0.85, "shape": {"type": "box", "size_mm": list(self.box), "top_only": top_only}}
+        return {"colour": colour, "fill": True, "min_score": 0.85, "shape": {"type": "box", "size_mm": list(self.box), "top_only": top_only}}
 
 
 @dataclass
@@ -116,9 +117,14 @@ def blue_mask(bgr) -> np.ndarray:
 def look_at_box(scene: Scene, task: dict) -> BoxView | None:
     """Find the slot box and decide which slot the bar is in. Returns None if the box is not found, with the reason in scene.notes. No marker on the bar is needed."""
     geo = Slots.from_task(task)
-    # far from the picture centre one side of the box shows, sometimes bright enough, sometimes in shadow. Try both outlines and keep the better
-    notes = len(scene.notes)
-    found = max(filter(None, (scene.find("slot box", geo.spec(top)) for top in (False, True))), key=lambda f: f.score, default=None)
+    # far from the picture centre one side of the box shows, sometimes bright enough, sometimes in shadow. Try both outlines and keep the better.
+    # In dim light white comes out pink (see vision.colour_masks): unless plain white fits well, try with the tinted parts too
+    notes, found = len(scene.notes), None
+    for colour in ("white", "pale"):
+        seen = [f for f in (scene.find("slot box", geo.spec(top, colour)) for top in (False, True)) if f]
+        found = max([*seen, *([found] if found else [])], key=lambda f: f.score, default=None)
+        if found and found.score >= CLEAR:
+            break
     if found is None:
         return None
     del scene.notes[notes:]
@@ -158,7 +164,7 @@ def _bar_side(scene, found, geo, task, yaw_table):
             return side, ""
     dark = shade(scene, found, geo, yaw_table)
     side = min(dark, key=dark.get)
-    if dark[side] > 9:
+    if dark[side] > 5:
         return None, f"both slots look empty (left {dark['left']:.0f}, right {dark['right']:.0f}), no white bar seen"
     if dark[other(side)] - dark[side] < 5:
         return None, "the two slots look equally white, cannot tell where the bar is. Turn off a few lamps so the empty slot has a shadow, and try again"
@@ -166,26 +172,33 @@ def _bar_side(scene, found, geo, task, yaw_table):
 
 
 def shade(scene, found, geo, yaw_table) -> dict[str, float]:
-    """For each slot, how much darker its darkest tenth is than the white box top (brightness on a 0-100 scale).
+    """For each slot, how much its darkest tenth differs from the walls on both sides of it: darker (brightness on a 0-100 scale) plus half of redder.
 
-    The bar is as white as the box, so from above a slot with the bar in it looks white all over; an empty slot shows the
-    floor two centimetres down, part of which is always in shadow.
-    In four real photos from 2026-12 the slot with the bar measured 0-6 and the empty one 12-17.
+    The bar is as white as the box, so from above a slot with the bar in it looks like the walls beside it; an empty slot shows
+    the floor two centimetres down, partly in shadow and tinted pink by the light coming back off its own walls. The walls next
+    to the slot are the measure because light falls unevenly on the box: against its brightest part, a bar standing in the arm's
+    shadow looked as dark as an empty slot, and with every lamp on the empty slot looked as white as the bar.
+    In 190 real photos of 2026-12-30, dim and bright, the slot with the bar measured under 2 and the empty one at least 7 more.
     The bar need not be in the middle of the slot and may rest against either side, so look at shifts within the clearance
     and take the whitest.
     """
-    light = cv2.cvtColor(scene.image, cv2.COLOR_BGR2LAB)[..., 0]
+    lab = cv2.cvtColor(scene.image, cv2.COLOR_BGR2LAB).astype(np.float32)
 
     def inside(length, width, x0, y0, z):
         x, w = np.meshgrid(np.linspace(-length / 2, length / 2, 60), np.linspace(-width / 2, width / 2, 24))
         world = np.stack([x.ravel() + x0, w.ravel() + y0], 1) @ _rotation(yaw_table).T + np.asarray(found.xy_mm)
         uv = scene.cam.project(np.c_[world, np.full(len(world), z)]).astype(np.float32)
-        return cv2.remap(light, uv[:, 0], uv[:, 1], cv2.INTER_LINEAR).ravel() / 2.55
+        light, red, _ = cv2.remap(lab, uv[:, 0], uv[:, 1], cv2.INTER_LINEAR).reshape(-1, 3).T
+        return light / 2.55, red
 
-    white = np.percentile(inside(geo.box[0] - 3, geo.box[1] - 3, 0.0, 0.0, geo.box[2]), 75)
-    top, shifts = geo.box[2] + geo.proud, [(dx, dy) for dx in (-geo.end_gap, 0, geo.end_gap) for dy in (-geo.side_gap, 0, geo.side_gap)]
-    return {side: float(white - max(np.percentile(inside(geo.bar[0] - 3, geo.bar[1] - 2, dx, geo.y(side) + dy, top), 10) for dx, dy in shifts))
-            for side in SIDES}
+    out, top, shifts = {}, geo.box[2] + geo.proud, [(dx, dy) for dx in (-geo.end_gap, 0, geo.end_gap) for dy in (-geo.side_gap, 0, geo.side_gap)]
+    outer = (geo.box[1] / 2 + geo.pitch / 2 + geo.slot[1] / 2) / 2                  # the middle of the wall on the outside of a slot
+    for side in SIDES:
+        walls = [inside(geo.bar[0] - 3, 3.0, 0.0, y, geo.box[2]) for y in (0.0, np.sign(geo.y(side)) * outer)]
+        light, red = (np.mean([np.median(w[k]) for w in walls]) for k in (0, 1))
+        looks = [inside(geo.bar[0] - 3, geo.bar[1] - 2, dx, geo.y(side) + dy, top) for dx, dy in shifts]
+        out[side] = float(min(light - np.percentile(v[0], 10) + max(np.percentile(v[1], 75) - red, 0) / 2 for v in looks))
+    return out
 
 
 def close_up(scene: Scene, view: BoxView, size_mm: float = 80.0, pixels: int = 768, strong: bool = False) -> np.ndarray:

@@ -31,6 +31,7 @@ LEAST = 5.0                                                 # the two sides must
 CLOSE = 1.6                                                 # within this many pixels of the real edge counts as matched
 SEEN = 0.6                                                  # an outline matched this well counts as seen clearly
 SURE = 0.77                                                 # trust the bar's bottom edge only at this match. Real photos: 0.79 or more when right, under 0.75 when wrong
+FROM_ABOVE = (0.8, SEEN)                                     # looking down before gripping only the box has to be right, so it must fit better; the bar, often half in the shadow of the hand, need only agree with it
 GOOD = 0.87                                                 # matched this well, no need to try further angles
 PITCHES = ((0, (0, -3, 3, -6, 6)), (-4, (0, -3, 3)), (4, (0, -3, 3)))      # angles to start from when looking for the bar's bottom edge: degrees front-back, (degrees of sideways tilt)
 GRIP = 7.5                                                  # the fingers hold the bar this many mm below its top face; it turns about this point
@@ -188,26 +189,27 @@ class SlotEye:
                 break
         return [(q, at) for _, q, at, _ in out]
 
+    def _pair(self, lab, r, t, y_slot: float, box_least: float = SEEN, bar_least: float = SURE):
+        """Find the box, and the bar standing in it, from this rough box position; it counts only if both are seen this well and agree.
+        Returns (how sure, box rotation, translation, mm the bar is off along the slot, the bar's (rotation, translation)); how sure is 0 if not clear."""
+        up = [0.0, y_slot, self.geo.proud]
+        r, t, match = self.find_box(lab, r, t, (r, r @ up + t), y_slot)
+        hold, top, clear = self.find_bar(lab, r, r @ up + t)
+        x, y, z = r.T @ (top - t) - up
+        fits = abs(x) < self.geo.end_gap + 0.8 and abs(y) < self.geo.side_gap + 0.8 and abs(z) < 2.0
+        return match + clear if fits and match > box_least and clear > bar_least else 0.0, r, t, x, (hold, top)
+
     def calibrate(self, lab, r_hand, p_hand, centre, yaw: float, tip_mm: float, y_slot: float):
         """Right after gripping, the bar still stands in the slot: find the bar and the box together; it counts only if the two agree, and this also measures how crooked the camera sits.
 
         Returns (box rotation, translation, mm the bar is off along the slot in box coordinates, the bar's (rotation, translation)), None if it cannot see clearly.
         """
-        up = [0.0, y_slot, self.geo.proud]
-
-        def check(r, t):
-            r, t, match = self.find_box(lab, r, t, (r, r @ up + t), y_slot)
-            hold, top, clear = self.find_bar(lab, r, r @ up + t)
-            x, y, z = r.T @ (top - t) - up
-            fits = abs(x) < self.geo.end_gap + 0.8 and abs(y) < self.geo.side_gap + 0.8 and abs(z) < 2.0
-            return match + clear if fits and match > SEEN and clear > SURE else 0.0, r, t, x, (hold, top)
-
         first = self.box(r_hand, p_hand, centre, yaw)
-        best = check(*first)
+        best = self._pair(lab, *first, y_slot)
         if not best[0]:                                                     # not found from the rough position: search coarsely around the calibrated position and take the likeliest
             before, self.fix = self.fix, (np.eye(3), np.zeros(3))
             first = self.box(r_hand, p_hand, centre, yaw)
-            best = max((check(*g) for g in self._guess(lab, *first, self.held(tip_mm), y_slot)), key=lambda v: v[0])
+            best = max((self._pair(lab, *g, y_slot) for g in self._guess(lab, *first, self.held(tip_mm), y_slot)), key=lambda v: v[0])
             if not best[0]:
                 self.fix = before
                 return None
@@ -215,6 +217,23 @@ class SlotEye:
         turn = r @ first[0].T
         self.fix = turn @ self.fix[0], turn @ self.fix[1] + t - turn @ first[1]
         return r, t, float(np.clip(x, -self.geo.end_gap, self.geo.end_gap)), bar
+
+    def above(self, lab, r_hand, p_hand, centre, yaw: float, y_slot: float):
+        """With the open hand above the box, before going down: where the box really is, as seen from the hand. The overhead photo can be several mm off against the hand, and only the
+        gap beside the fingers makes up for it. Returns (centre of the box top, heading of its long side in radians) in robot coordinates, None if it cannot see clearly."""
+        before, self.fix = self.fix, (np.eye(3), np.zeros(3))              # the camera counts as mounted the way it was calibrated
+        try:
+            r, t = self.box(r_hand, p_hand, centre, yaw)
+            best = self._pair(lab, r, t, y_slot, *FROM_ABOVE)
+            if not best[0]:
+                best = max((self._pair(lab, *g, y_slot, *FROM_ABOVE) for g in self._guess(lab, r, t, (r, r @ [0.0, y_slot, self.geo.proud] + t), y_slot)), key=lambda v: v[0])
+        finally:
+            self.fix = before
+        if not best[0]:
+            return None
+        turn, at = r_hand @ self.desk.turn.T @ best[1], p_hand + r_hand @ (self.desk.turn.T @ best[2] + self.desk.at)
+        found = np.arctan2(turn[1, 0], turn[0, 0])
+        return at, float(yaw + (found - yaw + np.pi / 2) % np.pi - np.pi / 2)
 
     def look(self, lab, r_hand, p_hand, centre, yaw: float, tip_mm: float, y_slot: float):
         """Find the box. After calibrate, the box is most likely where it was predicted, with about the same heading and height. Returns (rotation, translation), None if it cannot see clearly."""

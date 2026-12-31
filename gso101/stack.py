@@ -303,22 +303,28 @@ class Stacker:
         self.keep(scene.image)
         return scene
 
-    def look(self):
+    def look(self, home: bool = False):
         """Take a photo with the arm hiding no part; returns (photo, what was seen).
 
         At rest, shoot as it is; it counts only if all is clear and raising the hand sweeps nothing. Otherwise the arm does not move and the view is None, with the reason in the photo's notes.
+        home says nothing is left to do but this check: fold the arm straight away and look from there, instead of swinging it aside first and folding afterwards.
         """
-        robot = self.robot
-        if robot.at_rest():
+        robot, start = self.robot, self.robot.at_rest()
+        if home and not start and not robot.holding:
+            self._fold_away()
+        aside = not robot.at_rest()
+        if not aside:
             scene = self.snap(robot.rig["arm_shadow_mm"])
             view = look_at_parts(scene, self.parts, self.felt)
             low = self._in_the_way(view)
             if view.whole(self.parts):                              # only the ring order is wrong: positions are still known, so do not hide them when moving aside
                 self.view = view
-            if low or view.note:
+            if start and (low or view.note):
                 scene.notes.append(f"in front of the folded gripper: {', '.join(low)}. Raising the hand would hit it; please move it a few cm left or right" if low else f"{view.note}. It may be hidden by the folded arm; please move it to where it can be seen")
                 return scene, None
-        else:
+            from .upright import can_rise                           # not at the top: upright builds on this module
+            aside = bool(view.note) and can_rise(self, scene)       # just folded and it does not look finished: another look from the side, if the hand can rise
+        if aside:
             scene = self.snap(self.aside())
             view = look_at_parts(scene, self.parts, self.felt)
             if view.note and not robot.holding:                     # the arm may just have been hiding it; look from the other side
@@ -337,6 +343,31 @@ class Stacker:
             self._remember_strangers(scene, view)
         self.view, self.ground, self.fresh = view, scene if robot.holding else None, True
         return scene, view
+
+    def _things(self, view: PartsView | None = None) -> list:
+        """What stands on the table, for Robot.unfold: (x, y, radius, height)."""
+        view, parts = view or self.view, self.parts
+        out = [(*p, STRANGER, parts.top) for p in self.strange]
+        if view is not None:
+            out += [(*p, parts.rings[n].outer / 2, parts.rings[n].height) for n, p in view.rings.items()]
+            if view.peg is not None:
+                out.append((*view.peg, parts.base / 2, max([parts.top] + [parts.level(n) + parts.rings[n].height for n in view.on])))
+        return out
+
+    def _fold_away(self) -> None:
+        """Fold the arm straight from above the post, if the camera sees all the parts past the folded arm and nothing is in the way. Otherwise it stays where it is."""
+        if self.view is None or self.view.peg is None:
+            return
+        on, robot = tuple(self.felt or ()), self.robot
+        seat = (self.log or [{}])[-1].get("seat_mm")
+        now = PartsView(np.asarray(self.view.peg if seat is None else seat, float), on, {n: p for n, p in self.view.rings.items() if n not in on})
+        hidden = np.array(robot.rig["arm_shadow_mm"], np.float32)
+        spots = [(now.peg, self.parts.base / 2), *((p, self.parts.rings[n].outer / 2) for n, p in now.rings.items())]
+        things = self._things(now)
+        clear = robot.unfold(robot._ref()[:5], things) is not None or not self._in_the_way(now)
+        if clear and all(cv2.pointPolygonTest(hidden, (float(p[0]), float(p[1])), True) < -r - 5 for p, r in spots):
+            self.fresh = False
+            robot.fold(things)
 
     def _remember_strangers(self, scene, view) -> None:
         """Note where other things on the table are. What the arm hides this time is kept as last seen; what is visible but gone has been taken away."""
@@ -689,10 +720,12 @@ class Stacker:
         short = tip - self.robot.env.heights(down[-1], ring.outer + 2 * self.feel["reach_mm"])[1]
         return down if short <= 0.2 else self._line(start, xy, self.robot.travel, tip + short, wide, turn)
 
-    def _way(self, hover, local, turn: float) -> list:
-        """The way from here to hover. With the wrist nearly at its limit, the usual way's estimated angles are off by a few degrees along it and the last bit goes out of range:
+    def _way(self, hover, local, turn: float, gap: float | None = None) -> list:
+        """The way from here to hover. From rest straight there, rising and turning at once, if that keeps clear of everything; gap is how far the fingers will be open. With the wrist nearly at its limit, the usual way's estimated angles are off by a few degrees along it and the last bit goes out of range:
         then compute it piece by piece: go round farther out, turn the wrist there, then pull straight in."""
         robot, q, axis = self.robot, self.robot._ref()[:5], np.array([PAN_AXIS_X, 0.0])
+        if robot.at_rest() and (straight := robot.unfold(hover, self._things(), gap)):
+            return straight
         try:
             return robot._hover_path(hover, local)
         except Unreachable:
@@ -720,7 +753,7 @@ class Stacker:
         hover, down = self.reach_down(name, xy, turn)
         open_wide = robot.gripper.pct(ring.outer + 2 * side)
         try:
-            way = self._way(hover, wide, turn)
+            way = self._way(hover, wide, turn, ring.outer + 2 * side)
             try:
                 robot.env.check(densify(np.vstack([robot._ref()[:5], *way])), ring.outer + 2 * side)
                 late = False

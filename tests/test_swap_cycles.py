@@ -155,7 +155,7 @@ def test_a_dead_camera_does_not_leave_the_arm_hanging(desk, tmp_path):
 
     def flaky(*a):
         n[0] += 1
-        if n[0] > 4:
+        if n[0] > 2:
             raise SkillError("camera", "cannot get a new overhead picture")
         return snap(*a)
 
