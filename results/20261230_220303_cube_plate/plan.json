@@ -1,0 +1,123 @@
+{
+ "task": "cube_plate",
+ "n": 10,
+ "seed": 229647,
+ "created": "2026-12-30T22:03:03",
+ "commit": "8d50591489dbc2a74f8d35f7ed1250f3c79d595e",
+ "criterion": "The cube ends on the plate with its centre within 35 mm of the plate's centre; nobody touches anything after the start.",
+ "decisions": "fixed rules, no neural network",
+ "drawn_for": "simulation",
+ "calibration": null,
+ "layouts": [
+  {
+   "cube": [
+    215.0,
+    -128.3
+   ],
+   "yaw": -12.4,
+   "plate": [
+    171.1,
+    152.4
+   ]
+  },
+  {
+   "cube": [
+    162.0,
+    169.0
+   ],
+   "yaw": -24.4,
+   "plate": [
+    206.3,
+    -161.6
+   ]
+  },
+  {
+   "cube": [
+    185.5,
+    -139.5
+   ],
+   "yaw": -22.2,
+   "plate": [
+    182.7,
+    131.3
+   ]
+  },
+  {
+   "cube": [
+    148.2,
+    -121.4
+   ],
+   "yaw": -24.0,
+   "plate": [
+    192.2,
+    103.1
+   ]
+  },
+  {
+   "cube": [
+    264.3,
+    67.8
+   ],
+   "yaw": 26.7,
+   "plate": [
+    125.7,
+    -185.1
+   ]
+  },
+  {
+   "cube": [
+    156.5,
+    -175.6
+   ],
+   "yaw": -44.7,
+   "plate": [
+    150.2,
+    179.6
+   ]
+  },
+  {
+   "cube": [
+    164.2,
+    163.5
+   ],
+   "yaw": 42.0,
+   "plate": [
+    275.2,
+    40.3
+   ]
+  },
+  {
+   "cube": [
+    141.6,
+    -149.2
+   ],
+   "yaw": -23.9,
+   "plate": [
+    209.2,
+    82.2
+   ]
+  },
+  {
+   "cube": [
+    212.0,
+    66.0
+   ],
+   "yaw": 4.3,
+   "plate": [
+    242.1,
+    -119.4
+   ]
+  },
+  {
+   "cube": [
+    149.4,
+    -117.4
+   ],
+   "yaw": -28.2,
+   "plate": [
+    239.3,
+    53.2
+   ]
+  }
+ ]
+}
