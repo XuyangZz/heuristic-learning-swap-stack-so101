@@ -1,0 +1,22 @@
+{
+ "time": "2026-12-30T23:24:34",
+ "seen": "",
+ "bar_slot": "left",
+ "action": "move",
+ "to_slot": "right",
+ "reason": "rule",
+ "local_bar": "left",
+ "note": "",
+ "box_mm": [
+  176.2,
+  -125.9
+ ],
+ "turn_deg": -81.6,
+ "from": "left",
+ "to": "right",
+ "ok": false,
+ "result": "the fingers closed to 3 mm apart but the bar is 8 mm thick, not gripped properly",
+ "sunk_mm": [],
+ "seen_mm": [],
+ "rock_px": []
+}

@@ -1,0 +1,38 @@
+{
+ "time": "2026-12-30T23:48:27",
+ "seen": "",
+ "bar_slot": "left",
+ "action": "move",
+ "to_slot": "right",
+ "reason": "rule",
+ "local_bar": "left",
+ "note": "",
+ "box_mm": [
+  205.2,
+  -103.3
+ ],
+ "turn_deg": -66.4,
+ "from": "left",
+ "to": "right",
+ "ok": true,
+ "result": "the controller measured it is fully seated there",
+ "detail": {
+  "from": "left",
+  "to": "right",
+  "rounds": 1,
+  "tries": 0,
+  "above_seat_mm": -0.6
+ },
+ "sunk_mm": [
+  3.7
+ ],
+ "seen_mm": [
+  [
+   1.8,
+   -0.5
+  ]
+ ],
+ "rock_px": [
+  0.0
+ ]
+}

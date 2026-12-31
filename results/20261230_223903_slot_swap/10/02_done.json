@@ -1,0 +1,16 @@
+{
+ "time": "2026-12-30T23:49:39",
+ "seen": "",
+ "bar_slot": "right",
+ "action": "done",
+ "to_slot": "none",
+ "reason": "in place",
+ "local_bar": "right",
+ "note": "",
+ "box_mm": [
+  179.1,
+  -116.4
+ ],
+ "turn_deg": -64.3,
+ "local_check": true
+}
