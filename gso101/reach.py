@@ -10,7 +10,6 @@ import copy
 import cv2
 import numpy as np
 
-from .kinematics import PAN_AXIS_X
 from .slots import at
 from .table import TableCamera
 from .vision import FROM_X

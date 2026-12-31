@@ -575,16 +575,23 @@ What to know:
   afterwards. `anything` keeps to the upright range.
 - The slot box may be turned by any angle. If it lies crosswise far out, the fingertips first push one end of it to turn it.
   Towing slides the box, the bar and the post along the desk at 3 to 4 cm/s: the way in must be free, and the mat flat.
-- In simulation, 120 random layouts of task 1 (not counting 4 where the cube was hidden from the camera): 30 of 33 up to
-  30 cm, 37 of 38 from 30 to 37 cm, 23 of 33 from 37 to 42 cm, where the hand often finds no suitable pose. Tasks 2 and 3
-  with layouts spread evenly over all the arm reaches and the authors' camera shows, weights and friction at random, the photo
-  2.5 mm off: 80 of 80 with the slot box (24 of them crosswise) and 40 of 40 with the post and both rings. None was called done
-  that was not. Before the last fixes 1 box of 96 and 1 post of 40 failed, both far out. Bringing one thing nearer takes about 25 s.
 - What the calibration brings, in 9 simulated rigs with the photo stretched by 3 to 4 % as on the authors' desk: photo
   and arm 5 to 8 mm apart beyond 33 cm before, 1 to 3 mm after. In 45 layouts of task 1 the cube landed 4.5 mm from the
   middle of the plate instead of 8.5, and no grip missed (8 did before). The 4 rigs without that error were left as they
   were.
 - **Neither the calibration nor the tasks have run that far out on a real arm yet.**
+
+How often it works in simulation. Tasks 2 and 3: layouts spread evenly over all that the arm reaches and the authors' camera
+shows whole (41 cm out, 90° to both sides), weights and friction at random, the photo 2.5 mm off.
+
+| | Done |
+|---|---|
+| Task 1, cube up to 30 / 37 / 42 cm out | 30 of 33 / 37 of 38 / 23 of 33 (so far out the hand often finds no suitable pose) |
+| Task 2, box turned by any angle | 80 of 80, 24 of them with the box lying crosswise |
+| Task 3, post and both rings | 40 of 40 |
+
+In tasks 2 and 3 nothing was called done that was not. In 176 more layouts, drawn freely and run shortly before this version,
+one failed: a box at the very end of the reach. Bringing one thing nearer takes about 25 seconds.
 
 ### 9. Shut down
 

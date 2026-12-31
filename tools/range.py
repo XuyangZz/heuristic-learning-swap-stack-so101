@@ -16,7 +16,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cv2          # noqa: E402
-import numpy as np          # noqa: E402
 
 from gso101 import reach          # noqa: E402
 from gso101.config import NOMINAL_CALIBRATION, ROOT, MissingSetting, joint_limits, load_calibration, load_rig, setting, table_path          # noqa: E402
