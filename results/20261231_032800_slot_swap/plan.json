@@ -1,0 +1,151 @@
+{
+ "task": "slot_swap",
+ "n": 10,
+ "seed": 596891,
+ "created": "2026-12-31T03:27:58",
+ "commit": "d7be8612eab0f0d728ab7346ad230e255f5a0cbe",
+ "criterion": "The bar stands fully down in the other slot and the box stands flat on the desk; nobody touches anything after the start.",
+ "drawing": "spread evenly over all of the desk that the arm reaches and the overhead camera shows: that area cut into 10 pieces of the same size, near and far, from left to right, and one random spot for the box in each, headings evenly from -90 to 90 degrees with a large and a small one by turns, in random order. Whether the program manages it there was not asked",
+ "far_mm": 420,
+ "decisions": "fixed rules, no neural network",
+ "drawn_for": "real desk",
+ "calibration": {
+  "sha256": "6c1a8d8065cc22d310cf81f1180a7807da956dd5fd52d9808052b02b04ac68e2",
+  "overhead_camera": "2026-12-29T17:41:18",
+  "arm": true,
+  "wrist_desk_view": true
+ },
+ "camera": {
+  "K": [
+   [
+    705.5038617927614,
+    0.0,
+    691.9165834841202
+   ],
+   [
+    0.0,
+    711.6029251944343,
+    321.1808359231238
+   ],
+   [
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "dist": [
+   0.16011084283047333,
+   -0.15024986080099523,
+   0.0,
+   0.0
+  ],
+  "R": [
+   [
+    -0.016783444941531944,
+    -0.9998568911578499,
+    -0.002124424640636796
+   ],
+   [
+    -0.9998591470367325,
+    0.01678350355625968,
+    -9.764959535402302e-06
+   ],
+   [
+    4.541885059448309e-05,
+    0.0021239615194702057,
+    -0.9999977433597498
+   ]
+  ],
+  "t": [
+   9.503322527939998,
+   334.05600248908985,
+   557.3095719550399
+  ],
+  "size": [
+   1280,
+   720
+  ]
+ },
+ "layouts": [
+  {
+   "box": [
+    111.8,
+    -255.0
+   ],
+   "yaw": -117.9,
+   "bar": "left"
+  },
+  {
+   "box": [
+    315.6,
+    194.9
+   ],
+   "yaw": 62.6,
+   "bar": "left"
+  },
+  {
+   "box": [
+    241.2,
+    332.2
+   ],
+   "yaw": 117.9,
+   "bar": "right"
+  },
+  {
+   "box": [
+    268.1,
+    -198.5
+   ],
+   "yaw": -119.5,
+   "bar": "right"
+  },
+  {
+   "box": [
+    243.8,
+    -335.4
+   ],
+   "yaw": -9.7,
+   "bar": "right"
+  },
+  {
+   "box": [
+    409.4,
+    -101.0
+   ],
+   "yaw": -2.4,
+   "bar": "right"
+  },
+  {
+   "box": [
+    428.2,
+    18.5
+   ],
+   "yaw": 89.5,
+   "bar": "left"
+  },
+  {
+   "box": [
+    290.2,
+    -60.4
+   ],
+   "yaw": -24.6,
+   "bar": "left"
+  },
+  {
+   "box": [
+    232.2,
+    134.4
+   ],
+   "yaw": -27.1,
+   "bar": "left"
+  },
+  {
+   "box": [
+    210.3,
+    223.6
+   ],
+   "yaw": 21.4,
+   "bar": "right"
+  }
+ ]
+}
