@@ -39,7 +39,7 @@ Open the picture it names (`drawn: …_range.jpg`), show it to them, and tell th
   a thing there whole or the folded arm is in the way
 - how much of what the arm reaches is usable, and what the last line suggests for the camera
 
-**Orange needs preparation on a real arm** (README, "Reaching farther"): the base clamped down, the wrist camera's cable checked at
+**Orange is not reliable on a real arm in this version** (README, "Known gaps"), and it needs preparation ("Reaching farther"): the base clamped down, the wrist camera's cable checked at
 -90°, `workspace.far_mm: 420`, and `tools/calibrate.py far`. Without that a real arm stays within 25 cm and so do the layouts for
 their desk. `--sim` always shows the prepared arm. Preparing it moves the arm; do not start that as part of drawing layouts.
 
