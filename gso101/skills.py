@@ -57,6 +57,34 @@ TURN_FROM = (0.0, 0.15, 0.3, 0.45, 0.6, 0.75)        # how much of the unfolding
 NOOK = (79.0, 117.0)                        # wrist camera nearer the base axis than the first and lower than the second hits the arm's own base. It hit at 74 and 112 on the real arm; 5 mm spare
 
 
+def far_contact(command, actual) -> int | None:
+    """Like first_contact, for the arm stretched out and a command that goes on well below the desk.
+
+    Out there the joints slide, stick and slide again, so the lag is never steady before the contact, which is what first_contact waits for: on the real arm it heard nothing in 5 of 9 descents
+    (2026-12-31). And once the desk carries the arm the elbow is relieved and gives, so the fingertip seems to go on down slowly. But the lag, whatever it was, then grows all the way to the bottom.
+    So lay two lines through it, level and then rising, by least absolute deviation, which the jumps hardly move; the contact is where they meet. Twice at the same spot this agrees to 0.3-2.4 mm.
+    """
+    command, actual = np.asarray(command, float), np.asarray(actual, float)
+    down = np.flatnonzero((np.diff(command, prepend=command[0] + 1) < -0.02) & (command < command[0] - 12.0))             # not the first mm, where the joints only break loose
+    if len(down) < 40 or np.ptp(command[down]) < 30.0:
+        return None
+    c, behind, best = command[down], (actual - command)[down], None
+    for knee in np.arange(c.min() + 10.0, c.max() - 8.0, 0.5):
+        a, weight = np.c_[np.ones(len(c)), np.clip(knee - c, 0, None)], np.ones(len(c))
+        for _ in range(12):
+            root = np.sqrt(weight)
+            fit = np.linalg.lstsq(a * root[:, None], behind * root, rcond=None)[0]
+            weight = 1 / np.maximum(np.abs(behind - a @ fit), 0.3)
+        miss = float(np.abs(behind - a @ fit).mean())
+        if best is None or miss < best[0]:
+            best = miss, knee, *fit
+    miss, knee, lag, slope = best
+    if slope < 0.25 or slope * (knee - c.min()) < max(5.0, 4 * miss):
+        return None
+    near = np.abs(c - knee) < 8.0                                   # where the lines meet the finger is knee + lag high; the sample there that reads closest to it
+    return int(down[near][np.abs(actual[down][near] - (knee + lag)).argmin()])
+
+
 def first_contact(command, actual) -> int | None:
     """Commanded and measured fingertip height (mm, in time order) while going down -> index of the first sample touching
     something, or None.
@@ -804,7 +832,9 @@ class Robot:
         done = self._go(path[1:], TOUCH_SPEED, 0.0, floor_mm - 3, gentle=True, press=(rise, TOUCH_LAG_MM, *most))
         self._go([path[0], hover], 0.6, tip_min=floor_mm - 3)
         log = np.array(done.trace)
-        i = first_contact([tip(q) for q in log[:, :5]], [tip(q) for q in log[:, 5:]])
+        heard = [tip(q) for q in log[:, :5]], [tip(q) for q in log[:, 5:]]
+        i = far_contact(*heard) if far else None
+        i = first_contact(*heard) if i is None else i
         if i is None:
             raise SkillError("no_contact", f"reached {floor_mm:.0f} mm in the model and still did not feel the table")
         return log[max(i - 2, 0):i + 3, 5:].mean(0)

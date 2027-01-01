@@ -8,7 +8,7 @@ from gso101 import arm_cal
 from gso101.config import NOMINAL_CALIBRATION, ROOT, joint_limits
 from gso101.kinematics import TIP_Z
 from gso101.motion import Executor
-from gso101.skills import Robot, first_contact
+from gso101.skills import Robot, far_contact, first_contact
 from gso101.table import Table
 from sim.rehearse import ZERO_ERROR
 from sim.world import SimWorld
@@ -26,6 +26,20 @@ def test_contact_in_the_real_recordings(name):
         assert i is None
     else:
         assert abs(m[max(i - 2, 0):i + 3].mean() - REAL[name]) < 1.0
+
+
+def test_contact_far_out_in_the_real_recordings():
+    """The far calibration of 2026-12-31 broke off: of nine descents 32 to 40 cm out the program heard the desk in four, though the finger stopped on it every time. At the same spot twice the height must agree."""
+    falls = [(tuple(f["at"]), np.array(f["command"]), np.array(f["read"])) for f in json.loads((ROOT / "tests/data/far_touches.json").read_text())["falls"]][3:]
+    heard = []
+    for where, c, m in falls:
+        i = far_contact(c, m)
+        assert i is not None and -1.0 < m[max(i - 2, 0):i + 3].mean() < 8.0, where
+        assert far_contact(c[c > 6.0], m[c > 6.0]) is None, "above the desk there is nothing to hear"
+        heard.append((where, float(m[max(i - 2, 0):i + 3].mean())))
+    twice = [(p, q) for (at, p), (again, q) in zip(heard[:-1], heard[1:]) if np.allclose(at, again, atol=3)]
+    assert len(twice) == 4 and max(abs(p - q) for p, q in twice) < 3.0, heard
+    assert sum(first_contact(c, m) is None for _, c, m in falls) >= 4
 
 
 @pytest.mark.parametrize("friction", [0.05, 0.18])
