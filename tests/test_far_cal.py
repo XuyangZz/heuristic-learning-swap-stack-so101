@@ -67,7 +67,7 @@ def test_near_the_arm_the_short_hand_changes_nothing(bench):
 
 
 def test_the_real_hand_is_seen_to_be_short():
-    """Eight pictures of 2026-12-31. By the joints the fingertip was 6 to 11 mm farther out than it is in the picture. Drawn back onto them, enlarged eight times, the outline found here lies on the
+    """Eight pictures of 2026-12-31. By the joints the fingertip was 6 to 9 mm farther out than it is in the picture (the seventh reads some 3 mm too much; the line through all of them does not). Drawn back onto them, enlarged eight times, the outline found here lies on the
     edges of the real fingers to about a pixel. The first three were taken by the arm's own calibration itself, 29 cm out: even there it was short."""
     folder, size = ROOT / "tests/data/far_hands", (1280, 720)
     table, rows, strip = Table.load(folder / "table.json"), json.loads((folder / "hands.json").read_text()), cv2.imread(str(folder / "hands.jpg"))
