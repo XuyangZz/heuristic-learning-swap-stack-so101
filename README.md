@@ -309,7 +309,8 @@ run folder.
 ### Reaching farther (optional)
 
 With the hand upright the programs stop 25 to 28 cm from the arm. Leaning out, it gets to 41 cm: task 1 then picks up and puts down
-out there, tasks 2 and 3 first bring nearer what stands too far and then work as usual.
+out there, tasks 2 and 3 first bring nearer what stands too far and then work as usual. In this version that is less reliable than near the
+arm, see [Known gaps](#known-gaps).
 
 1. **Clamp the base to the desk.** Stretched out, the arm's own weight tips a base that merely stands there. Clamp and cables must stay within
    9 cm to either side of the base's middle, and below 5 cm where they stick out: the hand now works there too.
@@ -426,11 +427,11 @@ Sonnet 5.6), Google Antigravity part of task 3. A person sets the goals, places 
 ## Known gaps
 
 - **Tasks 1 and 3 have no scored trials yet**, and the ten of task 2 were all near the arm.
-- **With the hand leaning, the arm ended up to 5 mm beside where the program thought**, because the self-calibration had only seen the hand upright and
-  near. That is one reason why task 2 failed far out in the rehearsal. Changed since; not run on the arm again yet.
+- **With the hand leaning, the arm ends up to 5 mm beside where the program thinks**, because the self-calibration has only seen the hand upright and
+  near. That is one reason why task 2 failed far out in the rehearsal. The cause is known; the fix is not in this version yet.
 - **The wrist camera calibration (step 7) had failed on the arm and was solved anew.** With the older one, about 7 mm off sideways, the program took a ring
   that was on the post for one beside it, and lifted it off again. On the pictures of that day the new one agrees with the overhead camera
-  to 0.4 mm, the old way to 12 mm. Not run on the arm again yet either.
+  to 0.4 mm, the old way to 12 mm. Not run on the arm again yet.
 - **Only one arm so far, ours.** Drivers, calibration and tasks have not been tried on another SO-101, with other cameras or other light.
 - **A ring that was just set down can be missed** when it is gripped again: it slides a few millimetres as the fingers open.
 - **After a calibration with the sheet** a correct stack of rings is often read as "wrong order". The arm's own calibration does not have this problem nearly
