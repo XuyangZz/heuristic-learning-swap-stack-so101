@@ -1,6 +1,6 @@
 # heuristic-learning-swap-stack-so101
 
-一条便宜的 SO-101 机械臂做三件事，程序用**启发式学习**写成：编程 agent 写代码，看仿真和真机上哪里做坏了，再改代码。机械臂做的每一步都是代码，不跑神经网络，没有录过示教，也没有训练。
+一条便宜的 SO-101 机械臂做三件事，程序用**启发式学习**写成：编程 agent 写代码，看仿真和真机上哪里做坏了，再改代码。机械臂做的每一步都是代码，不跑神经网络，没有录过示教，也没有训练策略。
 
 [English](README.md)
 
@@ -10,23 +10,23 @@
 
 ## 结果
 
-| 任务 | 真机记分 | 真机彩排，不记分（2026-12-31） | 仿真，随机 10 题 |
+| 任务 | 真机记分 | 真机彩排，不记分<br>（2026-12-31，提交 `d0d4b04`） | 仿真，随机 10 题<br>（提交 `7747e3e`） |
 |---|---|---|---|
 | **一 · `cube_plate`**<br>方块放进盘子 | 还没做 | 近处：做成，离盘心 3 mm<br>方块、盘子都在 38 cm 外：做成，离盘心 5 mm | 10/10 |
-| **二 · `slot_swap`**<br>白条换到另一个槽 | **9/10**<br>v1.1 版，盒子在近处 | 近处：做成<br>41 cm 外、横着放：**没成**，停下来请人 | 10/10 |
+| **二 · `slot_swap`**<br>白条换到另一个槽 | **9/10**<br>v1.1，提交 `aeb873e`，盒子在近处 | 近处：做成<br>41 cm 外、横着放：**没成**，停下来请人 | 10/10 |
 | **三 · `ring_stack`**<br>两个环套上柱子 | 还没做 | 近处：做成，扁环第六次才套上<br>远处：没跑 | 10/10 |
 
 **怎样算做成**，在第一次试验之前就写定了。任务一：方块中心离盘子中心不超过 35 mm。任务二：白条完全落到另一个槽底，盒子平放在桌上。任务三：两个环都落到底，扁环在下，柱子站着。三个任务都要求：开始以后没有人碰任何东西。
 
-**记分**的意思是：随机出 10 题，第一题开跑前就提交；代码冻结；每一题都留着，失败的也留。任务二这 10 题用的是提交 `aeb873e`：[题目、照片和报告](results/20261230_223903_slot_swap/report.md)。没成的那一题，是我们重启了自己的记分页面，把它打断了。接下来要记的是任务一、任务三，以及覆盖全范围的任务二。
+**记分**的意思是：随机出 10 题，第一题开跑前就提交；代码冻结；每一题都留着，失败的也留。任务二这 10 题用的是提交 `aeb873e`：[题目、照片和报告](results/20261230_223903_slot_swap/report.md)。没成的那一题，是我们重启了自己的记分页面，把它打断了。那个版本只在 21 cm 以内做得到，约占手臂够得到的桌面的十分之一；这 10 题就是从那一块里抽的，规划不出来的没有收进来。从 v2 起，题目从整个范围里抽，不管程序在那里做不做得到。接下来要记的是任务一、任务三，以及覆盖全范围的任务二。
 
-**我们的题目**铺满手臂够得到、相机也看得全的整个范围，远近都有，各种角度都有。下面是最新版本在仿真里跑的 30 题：每个任务 10/10；换成更难的条件（重量和摩擦随机、照片偏 2.5 mm、夹爪会累、底座会晃、关节发涩）再跑，也是 10/10。但仿真代替不了真机，彩排就说明了这一点。
+**我们的题目**铺满手臂够得到、相机也看得全的整个范围，远近都有，各种角度都有。下面是这个版本在仿真里跑的 30 题（[一](results/20261231_135545_cube_plate/report.md)、[二](results/20261231_135548_slot_swap/report.md)、[三](results/20261231_135551_ring_stack/report.md)）：每个任务 10/10；换成更难的条件（重量和摩擦随机、照片偏 2.5 mm、夹爪会累、底座会晃、关节发涩）再跑，也是 10/10。但仿真代替不了真机，彩排就说明了这一点。
 
 ![三个任务各十题](docs/layouts.jpg)
 
 *数字是题号。1：橙色是方块，蓝圈是盘子。2：橙色是白条开始时所在的槽。3：白圈是柱子，蓝圈是扁环，橙圈是高环。*
 
-更早的版本还在真机上无人看管连续跑过：任务二往返 30 轮全部做成，任务三 12 轮成 11 轮。这些和其他所有测量都在 [docs/results.zh-CN.md](docs/results.zh-CN.md)。带视频的文章：[任务一](https://xuyangzz.github.io/projects/so101-cube-plate.html)、[任务二](https://xuyangzz.github.io/projects/so101-slot-swap.html)、[任务三](https://xuyangzz.github.io/projects/so101-ring-stack.html)。
+更早的版本还在真机上无人看管连续跑过：任务二往返 30 轮全部做成；任务三先是 36 轮成 31 轮，改过以后 12 轮成 11 轮。这些和其他所有测量，包括不那么好的，都在 [docs/results.zh-CN.md](docs/results.zh-CN.md)。带视频的文章：[任务一](https://xuyangzz.github.io/projects/so101-cube-plate.html)、[任务二](https://xuyangzz.github.io/projects/so101-slot-swap.html)、[任务三](https://xuyangzz.github.io/projects/so101-ring-stack.html)。
 
 ## 三种用法
 
@@ -71,7 +71,7 @@ uv run python tools/trials.py sim results/<上一条命令给出的文件夹> --
 
 ```bash
 uv run python -m gso101.service run --sim   # 终端一
-uv run python tools/calibrate.py arm        # 终端二：校准机械臂，约 8 分钟
+uv run python tools/self_calibrate.py       # 终端二：机械臂自己标定，约 9 分钟
 uv run python run.py --yes                  # 终端二：方块放进盘子
 uv run python -m gso101.service stop
 ```
@@ -93,7 +93,7 @@ uv run python -m gso101.service stop
 
 ### 安全
 
-- 机械臂会自己动。电源开关放在手边，人看着它。`uv run python -m gso101.service hold` 能让它停在原地，但代替不了断电。
+- 机械臂会自己动，`calibrate.py` 和 `check_wrist.py` 一运行就动。电源开关放在手边，人看着它。`uv run python -m gso101.service hold` 能让它停在原地，但代替不了断电。
 - 通电出力之前，程序会核对串口、标定文件、舵机设置、温度和关节范围，有一项不对就停下。
 - 机械臂由后台服务托着：任务程序崩了，手臂停在原处，不会掉下来。
 - 相机、底座或桌垫被碰过，要重新标定（第 5、6 步）。
@@ -136,12 +136,12 @@ uv run python tools/range.py
 | 65 cm | 26 cm | 114 × 64 cm | 100% / 100% |
 | 80 cm | 26 cm | 140 × 79 cm | 100% / 100% |
 
-要看全整个半圆，我们的相机往外偏了 8 cm，就这样留着没改。我们只试过 56 cm（每像素 0.8 mm），挂得高很多时精度会下降。
+我们的相机比最合适的位置靠外 8 cm，所以看不全整个半圆，就这样留着没改。我们只试过 56 cm（每像素 0.8 mm），挂得高很多时精度会下降。
 
 ### 1. 安装
 
 ```bash
-sudo apt install ffmpeg v4l-utils psmisc
+sudo apt install ffmpeg v4l-utils psmisc   # 还要装 uv：https://docs.astral.sh/uv/
 git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git
 cd heuristic-learning-swap-stack-so101
 uv sync
@@ -167,7 +167,11 @@ ls -l /dev/serial/by-id/                  # 机械臂的串口
 ls -l /dev/v4l/by-id/ /dev/v4l/by-path/   # 相机：用带 ...-video-index0 的链接
 ```
 
-填 `config/rig.local.yaml`，每一项写什么，文件里都有注释。两个同型号的摄像头常常共用一个 `by-id` 名字，那就用 `by-path`，并且别再换 USB 口。然后把机械臂折成休息姿势（断电时它要能自己待住），打开电源，运行只读检查：
+填 `config/rig.local.yaml`，每一项写什么，文件里都有注释。两个同型号的摄像头常常共用一个 `by-id` 名字，那就用 `by-path`，并且别再换 USB 口。然后把机械臂折成休息姿势，断电时它要能自己待住：
+
+<img src="docs/rest_pose.jpg" width="400" alt="从侧面看折叠的机械臂：大臂和小臂向后叠在底座上方，手朝前下方">
+
+从底座到手腕，五个关节依次是 0、-101、93、55、0 度（`arm.rest_deg`）。打开电源，运行只读检查：
 
 ```bash
 uv run python tools/preflight.py --servos
@@ -201,7 +205,7 @@ uv run python tools/self_calibrate.py                 # 终端二，约 5 分钟
 
 **怎样算过：** 出现 `passed, saved into the calibration file`，并且 `runs/<时间>_self_calibration/outline.jpg` 里的红线贴着手臂的边。它信不过自己的结果时，会说明原因，什么都不保存；那就改用[人工标定](docs/calibrate-by-hand.zh-CN.md)。目前它只在一条真机械臂上跑过，就是我们这条。
 
-怀疑相机或底座动过，用 `--check` 问它，机械臂不动；再运行同一条命令，它会重新找到相机。修过机械臂或换了桌子，加 `--all`。
+怀疑相机或底座动过，加 `--check` 问它，机械臂不动；再去掉 `--check` 运行一次，它会重新找到相机。修过机械臂或换了桌子，加 `--all`。
 
 ### 7. 标定腕部相机
 
@@ -217,7 +221,7 @@ uv run python tools/calibrate_wrist.py   # 几分钟，最多摆 90 个姿势
 
 ### 8. 运行三个任务
 
-先把东西放在近处：离底座 25 cm 以内，但不要在折叠着的夹爪正前方。每次动之前，程序会说它要做什么，并问 `Go ahead? [y/N]`。每次运行的照片、录像和日志都在 `runs/` 里。
+先把东西放在近处：离底座 25 cm 以内，但不要在折叠着的夹爪正前方。每一步之前，程序会说它要做什么，并问 `Go ahead? [y/N]`。**第一次提问之前手臂就可能会动：** 照片里少了东西时，它会先转到一边再拍一张。每次运行的照片、录像和日志都在 `runs/` 里。
 
 **任务一：方块放进盘子**
 
@@ -237,17 +241,17 @@ uv run python run.py --task slot_swap --times 3
 
 你要先在断电时用手把手腕转到 -90°，确认腕部相机的线够长；在那之前机械臂只往一个方向转，有些角度的盒子夹不了。确认后在 `config/rig.local.yaml` 里写 `wrist_checked: true`。
 
-**任务三：两个环套上柱子。** 柱子和两个环放在 [docs/ring_area.jpg](docs/ring_area.jpg) 的绿色区域，彼此隔开 5 cm 以上。先让程序量出腕部相机和照片差多少；在我们的机械臂上，不做这一步环会被挤飞：
+**任务三：两个环套上柱子。** 柱子和两个环放在 [docs/ring_area.jpg](docs/ring_area.jpg) 的绿色区域，彼此隔开 5 cm 以上。先看手碰到桌面时会不会退回来，再让程序量出腕部相机和照片差多少；在我们的机械臂上，不做后面这一步环会被挤飞：
 
 ```bash
-uv run python tools/check_wrist.py --save               # 约 1.5 分钟，在零件上方较高处动
-uv run python run.py --task ring_stack --practice aim   # 约 3 分钟，把环放到几个地方
+uv run python run.py --task ring_stack --practice touch   # 在空桌面上轻点几下
+uv run python tools/check_wrist.py --save                 # 约 1.5 分钟，在零件上方较高处动；一运行就动
+uv run python run.py --task ring_stack --practice aim     # 约 3 分钟，把环放到几个地方
 ```
 
 然后练习，再套：
 
 ```bash
-uv run python run.py --task ring_stack --practice touch   # 碰到桌面时，手应当退回来
 uv run python run.py --task ring_stack --practice pick --times 3
 uv run python run.py --task ring_stack --practice hover --times 3
 uv run python run.py --task ring_stack
@@ -271,7 +275,7 @@ uv run python run.py --task ring_stack
 4. **标定远处**，放在所有标定的最后；每次重新自动标定，或重新跑 `calibrate.py arm` 之后，都要重做。桌上只留方块，放在左前方，[红线以内全部清空](docs/far_cal_layout.jpg)。舵机热了，手臂会折起来等几分钟，然后**自己接着动**，手不要伸进去。最后一行以 `passed` 开头就是过了。
 
    ```bash
-   uv run python tools/calibrate.py far   # 约 12 分钟
+   uv run python tools/calibrate.py far   # 约 12 分钟，一运行就动
    ```
 
 ### 9. 收工
@@ -291,9 +295,11 @@ uv run python tools/trials.py plan --task cube_plate --n 10   # 没有机械臂�
 git add results && git commit -m "trial plan: cube_plate"     # 第一题开跑前就提交
 ```
 
+出题前先把你自己的改动提交掉，例如第 4 步的尺寸：计划里写明它是给哪个版本的，还有没提交的改动时，它拒绝出题。
+
 <img src="docs/trial_layouts.jpg" width="520" alt="机械臂周围的彩色半环上，铺开十个带编号的盒子轮廓">
 
-手臂够得到、相机看得全的桌面，有几题就切成几块同样大的，每块里随机取一个位置，不管程序在那里做不做得到。服务开着，每一题依次：
+手臂够得到、相机看得全的桌面，有几题就切成几块同样大的，每块里随机取一个位置，不管程序在那里做不做得到。这是设了远处范围（`far_mm`，或加 `--far`）时的做法。没设的话，题目只在近处，规划不出来的也不收；公布成绩时请写明这一点。服务开着，每一题依次：
 
 ```bash
 uv run python tools/trials.py next results/<文件夹>        # 一张图，标出东西该放哪
@@ -325,8 +331,8 @@ uv run python tools/trials.py judge results/<文件夹> yes   # 或 no，可加 
 
 **两个数字**
 
-- **第一次上真机的成功率（零样本）：9/10。** 任务二，冻结版本 v1.1 的第一批真机题。这份代码在冻结之前，已经在真机上反复改过一周，不是一个从没见过真机的程序。
-- **按真机反馈改了 6 轮**，从 2026-12-30 冻结 v1 算起。
+- **冻结版本第一批真机题的成功率（零样本）：9/10。** 任务二，版本 v1.1。这份代码在冻结之前，已经在真机上反复改过一周，不是一个从没见过真机的程序。
+- **按真机反馈改了 6 轮**，从 2026-12-30 冻结 v1 算起（[每一轮是什么](docs/results.zh-CN.md#按真机反馈改的几轮)）。
 
 **其中几步**
 
@@ -339,11 +345,11 @@ uv run python tools/trials.py judge results/<文件夹> yes   # 或 no，可加 
 | **真机，自动标定。** 仿真里差 0.4 mm，真机上差 3.5 mm | 多摆一些贴近桌面的姿势；从高处往下推算，小误差会被放大 | 2.1 和 2.2 mm |
 | **仿真，任务二。** 横着放的盒子在拖动时翻倒，程序却说做成了 | 先把盒子转过来；拖过之后，手摸到白条才算数 | 横放的盒子 24/24，没有误报 |
 
-**仿真原来不知道、后来才补进去的：** 关节有多涩，手臂伸直时尤其涩；手往下压时底座会翘；照片和手之间差几毫米；夹爪使劲 1.7 秒后只剩一小部分力；整条手臂往一侧歪了一点，关节读数却看不出来。
+**仿真原来不知道、后来才补进去的：** 关节有多涩，手臂伸直时尤其涩；手往下压时底座会翘；照片和手之间差几毫米；夹爪使劲 1.7 秒后只剩一小部分力。它到现在还不知道的：我们整条手臂往一侧歪了一点，关节读数看不出来。
 
-完整记录在 [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md)，每一处改动、放宽过哪些测试要求，都在里面。
+更长的记录在 [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md)，放宽过哪些测试要求也写在里面。
 
-**借鉴了什么，和原题哪里不同。** 我们按[翁家翌的真机挑战](https://x.com/Trinkle23897/status/2138391328027443515)的规则做，只有一点不同：原题要的是行走移动，我们是桌上的一条机械臂。用这种办法在真机上改进程序，之前已经有人做过，例如 [ENPIRE](https://arxiv.org/abs/2606.19980)。运动学和相机标定用的是教科书方法；拿机械臂自己的轮廓标定相机，之前也有人做过，例如 [EasyHeC++](https://arxiv.org/abs/2410.09293)。这里新的是：用这种办法在便宜的机械臂上写出三个操作任务，桌上的东西都不固定；怎么改出来的全程记录；以及一个给冻结版本随机出题记分的工具。代码由 Claude Code（Claude Opus 5.6 和 Sonnet 5.6）编写，任务三的一部分由 Google Antigravity 编写。人负责定目标、摆东西、判定，以及守在电源开关旁边。
+**借鉴了什么，和原题哪里不同。** 我们按[翁家翌的真机挑战](https://x.com/Trinkle23897/status/2138391328027443515)的规则做，只有一点不同：原题要的是行走移动，我们是桌上的一条机械臂。用这种办法在真机上改进程序，之前已经有人做过，例如 [ENPIRE](https://arxiv.org/abs/2606.19980)。运动学和相机标定用的是教科书方法；拿机械臂自己的轮廓标定相机，之前也有人做过，例如 [EasyHeC++](https://arxiv.org/abs/2410.09293)。这里新的是：用这种办法在便宜的机械臂上写出三个操作任务，桌上的东西都不固定；怎么改出来的全程记录；以及一个给冻结版本随机出题记分的工具。仓库里还有一小块学出来的东西，默认关着：一个线性分类器，用我们自己的照片训练，判断扁环有没有在手指间翻倒。记分试验从不用它。代码由 Claude Code（Claude Opus 5.6 和 Sonnet 5.6）编写，任务三的一部分由 Google Antigravity 编写。人负责定目标、摆东西、判定，以及守在电源开关旁边。
 
 ## 已知问题
 

@@ -40,7 +40,7 @@
 | 找不到东西，或说 unclear | 桌垫铺满，不要有强反光和暗角。任务二分不出白条在哪个槽的话，关掉一盏灯让空槽里有阴影，或在白条顶上贴一小块蓝胶带。 |
 | 方块明明在画面里，却报 `nothing of the right size on the table`（或 `no blob of the right colour and size`） | 反光把方块顶面照白了。把灯调暗或挡住，或把方块挪出亮斑。标定时要改灯光本身：方块会被放到左右两边。 |
 | 以前能用，现在抓空（`after closing the finger gap is only 3 mm`） | 多半是相机、底座或桌垫动过了。`uv run python tools/self_calibrate.py --check` 能告诉你，机械臂不动；然后重新标定。 |
-| 抓取总偏向一边，或反复说 “the post is not in the ring” | 腕部相机看到的桌面没标定过，或者它被碰歪了：运行 `uv run python tools/check_wrist.py --save`，或重做第 7 步。 |
+| 抓取总偏向一边，或反复说 `the post is not inside the ring` | 腕部相机看到的桌面没标定过，或者它被碰歪了：运行 `uv run python tools/check_wrist.py --save`，或重做第 7 步。 |
 | 手指一合环就飞出去，或说 `the fingers closed to 3 mm apart, did not catch` | 照片、手臂、腕部相机之间差了几毫米，而手指两侧只有 8 mm 余量。先运行 `tools/check_wrist.py --save`，再运行 `run.py --task ring_stack --practice aim`。 |
 | 环明明套对了，却说 `the rings on the post are in the wrong order` | 套好的环是从上方的照片里认的，而平放的标定纸定不出镜头的中心。让机械臂自己标定：同样 46 张套对了的照片，它读对 39 张，用标定纸的一张都读不对。 |
 | `no Gemini key found`，或额度用完 | 只有用 `--brain gemini` 才会碰到：把密钥写进 `.env`；免费额度每天 20 次。 |

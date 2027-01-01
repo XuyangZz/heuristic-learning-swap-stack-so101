@@ -2,7 +2,7 @@
 
 Three manipulation tasks on a low-cost SO-101 arm, written by **heuristic learning**: coding agents write the program, look at
 what went wrong in simulation and on the real arm, and change the code. Everything the arm does is code. No neural network
-runs, no demonstrations were recorded, nothing was trained.
+runs, no demonstrations were recorded, no policy was trained.
 
 [简体中文](README.zh-CN.md)
 
@@ -14,10 +14,10 @@ cut from 3 are the first five tries with the flat ring and the way to the tall o
 
 ## Results
 
-| Task | Scored on the real arm | Rehearsal on the real arm, not scored (31 December 2026) | Simulation, 10 random layouts |
+| Task | Scored on the real arm | Rehearsal on the real arm, not scored<br>(31 December 2026, commit `d0d4b04`) | Simulation, 10 random layouts<br>(commit `7747e3e`) |
 |---|---|---|---|
 | **1 · `cube_plate`**<br>cube into the plate | not yet | near: done, 3 mm from the plate's middle<br>both things 38 cm out: done, 5 mm | 10 of 10 |
-| **2 · `slot_swap`**<br>bar into the other slot | **9 of 10**<br>version v1.1, box near the arm | near: done<br>41 cm out and lying crosswise: **failed**, it stopped and asked for a person | 10 of 10 |
+| **2 · `slot_swap`**<br>bar into the other slot | **9 of 10**<br>v1.1, commit `aeb873e`, box near the arm | near: done<br>41 cm out and lying crosswise: **failed**, it stopped and asked for a person | 10 of 10 |
 | **3 · `ring_stack`**<br>two rings onto a post | not yet | near: done, the flat ring at the sixth try<br>far out: not run | 10 of 10 |
 
 **What counts as done** was written down before the first trial. Task 1: the middle of the cube is within 35 mm of the middle of the
@@ -26,11 +26,14 @@ standing post, the flat one below. In all three nobody touches anything after th
 
 **Scored** means: ten random layouts, drawn and committed before the first of them runs; the code stays frozen; every trial is kept,
 failures too. The ten of task 2 ran with commit `aeb873e`: [layouts, photos and report](results/20261230_223903_slot_swap/report.md).
-The one that failed was broken off when we restarted our own control page. Still to come: tasks 1 and 3, and task 2 over the whole
+The one that failed was broken off when we restarted our own control page. That version could only work within 21 cm, on about a tenth of the desk
+the arm reaches, and its ten layouts were drawn from there, leaving out those its planner could not do. Since v2 they are drawn from the whole
+reach, whether or not the program manages it there. Still to come: tasks 1 and 3, and task 2 over the whole
 reach.
 
-**Our layouts** cover everything the arm reaches and the camera sees, near and far, at all angles. These are the thirty that the newest
-version ran in simulation, each task ten of ten, and ten of ten again under harder conditions (weights and friction at random, the photo
+**Our layouts** cover everything the arm reaches and the camera sees, near and far, at all angles. These are the thirty that this
+version ran in simulation ([1](results/20261231_135545_cube_plate/report.md), [2](results/20261231_135548_slot_swap/report.md),
+[3](results/20261231_135551_ring_stack/report.md)), each task ten of ten, and ten of ten again under harder conditions (weights and friction at random, the photo
 2.5 mm off, a gripper that tires, a base that gives, sticky joints). The rehearsal shows why that does not replace the real arm.
 
 ![Ten layouts for each task](docs/layouts.jpg)
@@ -38,8 +41,8 @@ version ran in simulation, each task ten of ten, and ten of ten again under hard
 *The number is the trial. 1: orange the cube, blue the plate. 2: orange the slot the bar starts in. 3: white the post, blue the flat
 ring, orange the tall one.*
 
-Older versions also ran on the arm with nobody helping: 30 round trips of task 2 in a row, and 11 of 12 rounds of task 3. Those and all other
-measurements are in [docs/results.md](docs/results.md). Write-ups with videos:
+Older versions also ran on the arm with nobody helping: 30 round trips of task 2 in a row; of task 3 first 31 of 36 rounds, after changes 11 of 12.
+Those and all other measurements, the less good ones too, are in [docs/results.md](docs/results.md). Write-ups with videos:
 [task 1](https://xuyangzz.github.io/projects/so101-cube-plate.en.html),
 [task 2](https://xuyangzz.github.io/projects/so101-slot-swap.en.html),
 [task 3](https://xuyangzz.github.io/projects/so101-ring-stack.en.html).
@@ -91,7 +94,7 @@ service, a simulated arm behind it:
 
 ```bash
 uv run python -m gso101.service run --sim   # terminal 1
-uv run python tools/calibrate.py arm        # terminal 2: the arm calibration, about 8 minutes
+uv run python tools/self_calibrate.py       # terminal 2: the arm calibrates itself, about 9 minutes
 uv run python run.py --yes                  # terminal 2: the cube into the plate
 uv run python -m gso101.service stop
 ```
@@ -113,7 +116,7 @@ uv run python -m gso101.service stop
 
 ### Safety
 
-- The arm moves on its own. Keep the power switch in reach and watch it. `uv run python -m gso101.service hold` stops it where it is,
+- The arm moves on its own, `calibrate.py` and `check_wrist.py` as soon as you start them. Keep the power switch in reach and watch it. `uv run python -m gso101.service hold` stops it where it is,
   but does not replace cutting the power.
 - Before any torque the program checks port, calibration file, servo settings, temperatures and joint ranges. If anything is off it stops.
 - A background service holds the arm: if a task program crashes, the arm stays where it is instead of dropping.
@@ -168,7 +171,7 @@ precision much higher up.
 ### 1. Install
 
 ```bash
-sudo apt install ffmpeg v4l-utils psmisc
+sudo apt install ffmpeg v4l-utils psmisc   # and uv: https://docs.astral.sh/uv/
 git clone https://github.com/XuyangZz/heuristic-learning-swap-stack-so101.git
 cd heuristic-learning-swap-stack-so101
 uv sync
@@ -197,8 +200,11 @@ ls -l /dev/v4l/by-id/ /dev/v4l/by-path/   # the cameras: take the ...-video-inde
 ```
 
 Fill in `config/rig.local.yaml`; the comments in it say what goes where. Two identical webcams often share one `by-id` name: use
-`by-path` then, and keep each camera in its USB port. Then fold the arm into its rest pose, where it must stay by itself with the power off,
-switch the power on and run the read-only check:
+`by-path` then, and keep each camera in its USB port. Then fold the arm into its rest pose, where it must stay by itself with the power off:
+
+<img src="docs/rest_pose.jpg" width="400" alt="The folded arm from the side: upper arm and forearm lie back over the base, the hand points forward and down">
+
+These are 0, -101, 93, 55 and 0 degrees from the base to the wrist (`arm.rest_deg`). Switch the power on and run the read-only check:
 
 ```bash
 uv run python tools/preflight.py --servos
@@ -240,7 +246,7 @@ uv run python tools/self_calibrate.py                 # terminal 2, about 5 minu
 along the edges of the arm. If it does not trust its own answer, it says why and saves nothing; then go [by hand](docs/calibrate-by-hand.md). So far
 it has run on one real arm, ours.
 
-When the camera or the base may have moved, `--check` tells you without moving the arm, and the same command finds the camera again. Use
+When the camera or the base may have moved, `--check` tells you without moving the arm; the command without `--check` then finds the camera again. Use
 `--all` after repairs or on another desk.
 
 ### 7. Calibrate the wrist camera
@@ -260,8 +266,9 @@ need not do anything about them. The pictures are kept: if you calibrate the arm
 
 ### 8. Run the tasks
 
-Start with the things near the arm, within 25 cm of the base but not right in front of the folded gripper. Before each move the program
-says what it is about to do and asks `Go ahead? [y/N]`. Photos, video and the log of every run are in `runs/`.
+Start with the things near the arm, within 25 cm of the base but not right in front of the folded gripper. Before each step the program
+says what it is about to do and asks `Go ahead? [y/N]`. **The arm may already move before the first question:** when something is missing in the photo, it
+swings to one side and takes another. Photos, video and the log of every run are in `runs/`.
 
 **Task 1, the cube into the plate**
 
@@ -285,18 +292,18 @@ Until you have checked by hand, with the power off, that the wrist camera's cabl
 only turns one way and cannot take the box at every angle. Then put `wrist_checked: true` into `config/rig.local.yaml`.
 
 **Task 3, two rings onto the post.** Put the post and both rings in the green area of [docs/ring_area.jpg](docs/ring_area.jpg), at least
-5 cm apart. First let the wrist camera and the photo learn how far they disagree; without this the rings were squeezed out of the
-fingers on our arm:
+5 cm apart. First see that the hand backs off when it touches the desk. Then let the wrist camera and the photo learn how far they disagree;
+without this the rings were squeezed out of the fingers on our arm:
 
 ```bash
-uv run python tools/check_wrist.py --save               # about 1.5 minutes, high above the parts
-uv run python run.py --task ring_stack --practice aim   # about 3 minutes, puts a ring down here and there
+uv run python run.py --task ring_stack --practice touch   # taps the free desk a few times
+uv run python tools/check_wrist.py --save                 # about 1.5 minutes, high above the parts; starts at once
+uv run python run.py --task ring_stack --practice aim     # about 3 minutes, puts a ring down here and there
 ```
 
 Then practise and stack:
 
 ```bash
-uv run python run.py --task ring_stack --practice touch   # the hand must back off when it touches the desk
 uv run python run.py --task ring_stack --practice pick --times 3
 uv run python run.py --task ring_stack --practice hover --times 3
 uv run python run.py --task ring_stack
@@ -327,7 +334,7 @@ arm, see [Known gaps](#known-gaps).
    minutes and **goes on by itself**: keep your hands away. It worked if the last line begins with `passed`.
 
    ```bash
-   uv run python tools/calibrate.py far   # about 12 minutes
+   uv run python tools/calibrate.py far   # about 12 minutes, starts at once
    ```
 
 ### 9. Shut down
@@ -349,10 +356,13 @@ uv run python tools/trials.py plan --task cube_plate --n 10   # without an arm a
 git add results && git commit -m "trial plan: cube_plate"     # before the first trial
 ```
 
+Commit your own changes first, the sizes of step 4 for example: a plan names the exact version it is for, and is refused while something is not committed.
+
 <img src="docs/trial_layouts.jpg" width="520" alt="Ten numbered outlines of the slot box, spread over a coloured half ring around the arm">
 
 The area where the arm gets to and the camera sees things whole is cut into as many equal pieces as there are trials, and each piece gets
-one random spot, whether or not the program manages it there. For each trial, with the service running:
+one random spot, whether or not the program manages it there. That is so with the far reach (`far_mm` set, or `--far`). Without it the layouts stay near
+the arm and those the planner cannot do are left out; say so when you publish your number. For each trial, with the service running:
 
 ```bash
 uv run python tools/trials.py next results/<folder>        # a picture of where to put the things
@@ -397,14 +407,15 @@ weights.
 
 - **Zero-shot on the real arm: 9 of 10**, task 2, the first real batch of the frozen version v1.1. That code had been changed on the real arm for
   a week before it was frozen; it is not a program that had never seen one.
-- **Changed after feedback from the real arm: six rounds** since v1 was frozen on 30 December 2026.
+- **Changed after feedback from the real arm: six rounds** since v1 was frozen on 30 December 2026
+  ([what each was](docs/results.md#rounds-of-changes-after-feedback-from-the-real-arm)).
 
 **Some of the steps**
 
 | What went wrong | What was changed | After that |
 |---|---|---|
 | **Real arm, task 1.** Setting the cube down the hand stopped and slipped, and swept 10 mm aside on the way up | One continuous motion that adds beforehand what friction and weight take away | 41 s became 28 s, 4 mm off |
-| **Real arm, task 2.** The elbow sticks more than the simulator thought. With that put in, the old version managed 23 of 49 there too | Near the box the elbow stays still; the wrist camera looks before the bar goes in | 416 of 416 in simulation, then 30 round trips in a row on the arm |
+| **Real arm, task 2.** The elbow sticks more than the simulator thought. With that put in, the old version managed only 23 of 49 in simulation | Near the box the elbow stays still; the wrist camera looks before the bar goes in | 416 of 416 in simulation, then 30 round trips in a row on the arm |
 | **Real arm, task 3.** The film showed the arm pressing on a stuck ring until its own base lifted | Do not press. Open the fingers a little, let the ring drop, close on nothing to check | On at the first try, in simulation: 76 of 98 became 97 of 100 |
 | **Real arm, stretched out.** The hand shook 4 to 9 mm, then lashed out at 830 mm/s | The joints are much stickier out there. That went into the simulator, and the far motion was rewritten | The same evening on the arm: 188 mm/s at most with the cube in the hand, shaking mostly under 3 mm |
 | **Real arm, self-calibration.** 0.4 mm off in simulation, 3.5 mm on the arm | More poses close to the desk; from high up small faults grow on the way down | 2.1 and 2.2 mm |
@@ -412,16 +423,17 @@ weights.
 
 **What the simulator did not know** and was taught afterwards: how sticky the joints are, most of all with the arm stretched out; that the base
 lifts when the hand presses; that photo and hand disagree by a few millimetres; that the gripper loses most of its force after 1.7
-seconds; that the whole arm leans a little to one side and no joint shows it.
+seconds. What it still does not know: that our whole arm leans a little to one side, which no joint shows.
 
-The full record, with every change and the test limits that were loosened, is [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
+The longer record, with the test limits that were loosened, is [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 
 **What is borrowed, and what differs from the challenge.** We follow the rules of
 [Jiayi Weng's real-robot challenge](https://x.com/Trinkle23897/status/2138391328027443515) with one exception: it asks for locomotion, and this is an arm
 on a desk. Agents had improved programs on real robots this way before, for example [ENPIRE](https://arxiv.org/abs/2606.19980). Kinematics and
 camera calibration are textbook methods; calibrating a camera by the arm's own outline has been done before too, for example by
 [EasyHeC++](https://arxiv.org/abs/2410.09293). New here are three manipulation tasks written this way on a low-cost arm, with nothing on the desk
-fixed, the record of how, and a tool that scores a frozen version on random layouts. Claude Code wrote the code (Claude Opus 5.6 and
+fixed, the record of how, and a tool that scores a frozen version on random layouts. One small learned part lies in the repository, switched off: a
+linear classifier, trained on our own pictures, for a flat ring that has tipped over in the fingers. Scored trials never use it. Claude Code wrote the code (Claude Opus 5.6 and
 Sonnet 5.6), Google Antigravity part of task 3. A person sets the goals, places the things, judges, and stands at the power switch.
 
 ## Known gaps

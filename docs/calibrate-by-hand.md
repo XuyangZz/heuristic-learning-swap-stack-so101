@@ -18,8 +18,8 @@ In `config/rig.local.yaml`, `cameras.top.rough` says where you mounted the overh
 The camera only sees pixels; the arm only understands millimetres. Every square on the sheet is exactly 27 mm, so three photos of it
 tell the program where each point of the picture is on the desk.
 
-The arm stays folded and has no power. If a service from an earlier session is running, shut it down first
-([step 9](../README.md#9-shut-down)).
+The arm stays folded and does not move in this step. Leave its power supply on: `find_base.py` reads the joint angles. If a service from an earlier
+session is running, shut it down first ([step 9](../README.md#9-shut-down)).
 
 1. Take everything off the desk. Measure the printed sheet: the line at the bottom right must be exactly 100 mm long, the
    black-and-white field 270 mm by 189 mm. If not, print it again at "actual size".

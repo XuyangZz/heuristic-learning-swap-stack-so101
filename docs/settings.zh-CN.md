@@ -10,7 +10,7 @@
 | 腕部相机的镜头和在夹爪上的位置 | `tools/calibrate_wrist.py` | **要标定**（手臂会动） |
 | 腕部相机看到的桌面（任务三，任务二也用） | `tools/check_wrist.py --save` | **要标定**（手臂会动） |
 | 桌面的远处部分 | `tools/calibrate.py far` | 设了 `workspace.far_mm` 就**要标定** |
-| 折叠时的休息姿势（`arm.rest_deg`） | `config/rig.yaml` | 用 `tools/preflight.py --servos` 检查，不合适就在 `rig.local.yaml` 里改 |
+| 折叠时的休息姿势（`arm.rest_deg`） | `config/rig.yaml` | 断电时手臂要能自己待在这个姿势，这只有试了才知道；`tools/preflight.py` 只检查它在不在关节范围内。不合适就在 `rig.local.yaml` 里改 |
 | 手臂在照片里挡住的地方（`arm_shadow_mm`、`aside_shadow_mm`） | `config/rig.yaml` | 用 `tools/calibrate.py check` 核对，相机位置不同就改 |
 | 关节摩擦和下垂（`motion.friction_deg`、`support_deg_per_nm`）、腕部相机的重量 | `config/rig.yaml` | 先用我们的；动作发颤或停偏了再重新量 |
 | 夹爪换算、工作区、速度 | `config/rig.yaml` | 照用；`gripper.closed_pct` 应当接近你的夹爪合拢时的读数 |
