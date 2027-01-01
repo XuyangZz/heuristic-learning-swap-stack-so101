@@ -20,9 +20,13 @@ from .rings import not_mat
 _A = np.linspace(0, 2 * np.pi, 48, endpoint=False)
 _UNIT = np.c_[np.cos(_A), np.sin(_A)]
 # The two fingers, whose edges are ignored, and the face of a held ring towards the camera, as points on the gripper (mm):
-# every camera mounting then finds them where it sees them. Taken from the pictures of the authors' camera.
+# every camera mounting then finds them where it sees them. The fingers are drawn 3 to 9 mm too large, and must be: where a
+# ring touches a finger the two edges are one, and with the true shape a level ring was read as tipped.
 FINGERS_MM = [np.array(p, float) for p in ([(-32.6, 0, -73.1), (-13.8, 0, -115.8), (-5.5, 0, -113.9), (-2.6, 0, -71.7)],
                                            [(42.3, 0, -110.8), (57.6, 0, -107.4), (52.8, 0, -70.9), (31.2, 0, -70.9)])]
+# Their true shape, from the CAD model, 36 mm open; on the authors' arm within 2 mm of the real ones. For a narrow bar, half of which the large ones would hide.
+TRUE_FINGERS_MM = [np.array(p, float) for p in ([(-29.1, 0, -73.1), (-16.2, 0, -102.2), (-13.1, 0, -106.1), (-8.2, 0, -105.5), (-7.2, 0, -88.6), (-10.4, 0, -72.4)],
+                                                [(30.4, 0, -89.4), (37.1, 0, -106.5), (43.2, 0, -102.8), (47.3, 0, -85.6), (44.8, 0, -72.0), (27.9, 0, -71.8)])]
 FACE_MM = np.array([(-9.0, 15, -91.1), (23.6, 15, -89.0), (18.4, 15, -59.9), (-4.4, 15, -60.6)])
 ROUNDS = ((30, 6.0), (15, 3.0), (7, 1.5))       # per round: search for edges this many pixels either side of the outline, and above what error a point is an outlier
 STARTS = ((0, 0), (-6, 0), (6, 0), (0, 25), (0, -25))           # where to start: mm off sideways and degrees tipped. Far off or badly tipped, starting from the nominal pose misses the edges
@@ -53,9 +57,12 @@ class WristCam:
 
     def project(self, p) -> np.ndarray:
         """Points in the gripper frame (mm) to pixels."""
-        q = (np.atleast_2d(p) - self.at) @ self.turn.T
-        u = q[:, :2] / np.maximum(q[:, 2:], 1.0)
-        r2 = (u**2).sum(1, keepdims=True)
+        return self.pixels((np.atleast_2d(p) - self.at) @ self.turn.T)
+
+    def pixels(self, q) -> np.ndarray:
+        """Points in camera coordinates (mm) to pixels."""
+        u = q[..., :2] / np.maximum(q[..., 2:], 1.0)
+        r2 = (u**2).sum(-1, keepdims=True)
         return u * (1 + self.k1 * r2 + self.k2 * r2**2) * self.f + self.centre
 
     def outline(self, ring, tip_mm, v) -> list[np.ndarray]:

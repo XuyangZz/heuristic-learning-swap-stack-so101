@@ -498,7 +498,7 @@ class Keeper(Swapper):
         else:
             return
         first = self.eye.held(height)
-        r, t, clear = self.eye.fit(self.eye.paint(image), self.eye._top_lines(), *first, self.eye.cam.fingers)
+        r, t, clear = self.eye.fit(self.eye.paint(image), self.eye._top_lines(), *first, self.eye.fingers)
         off = first[0].T @ (t - first[1])
         if clear > SURE and abs(off[0]) < 12 and np.hypot(off[1], off[2]) < 5:
             self.bar, self.mark = (r, t), r @ [0.0, 0.0, -self.geo.bar[2]] + t
