@@ -28,7 +28,8 @@ from sim.world import SimWorld, look_down
 
 # the wrist camera and its holder on the gripper (mm): in the pictures, but not in the arm model the program goes by
 HOLDER = (([(-6, 20, -30), (12, 20, -30), (12, 60, -20), (-6, 60, -20), (-6, 20, -5), (12, 60, 5)], (225, 228, 230)),
-          ([(-10, 58, -35), (28, 58, -35), (28, 80, -35), (-10, 80, -35), (-10, 58, 0), (28, 80, 0)], (35, 35, 38)))
+          ([(-10, 58, -35), (28, 58, -35), (28, 80, -35), (-10, 80, -35), (-10, 58, 0), (28, 80, 0)], (35, 35, 38)),
+          ([(-7, 80, -32), (25, 80, -32), (25, 80, -3), (-7, 80, -3)], (238, 240, 242)))
 
 
 def limits(rig):
@@ -49,9 +50,15 @@ def rig_world(seed: int, **kw) -> tuple[SimWorld, np.ndarray]:
     a, b = rng.uniform(0, 2 * np.pi, 2)
     world = SimWorld(cube=(240 + 60 * np.cos(a), 110 + 40 * np.sin(a), np.degrees(b)), plate=(235, -120), table_z=rng.uniform(-4, 1), offset_deg=zero, cam=cam, f=f, aspect=rng.uniform(0.992, 1.012),
                      centre=(640 + rng.uniform(-40, 40), 360 + rng.uniform(-30, 30)), dist=(rng.uniform(-0.12, 0.16), rng.uniform(-0.12, 0.06), 0, 0), seed=seed, **kw)
+    with_holder(world)
+    return world, zero
+
+
+def with_holder(world: SimWorld) -> None:
+    """Put the wrist camera and its holder into the overhead pictures. Seen from above they can cover the fingers, as on the real arm."""
     frame = world.frame
 
-    def with_holder(name="top"):
+    def covered(name="top"):
         image, stamp = frame(name)
         if name == "top":
             hand = world.data.body("gripper")
@@ -61,8 +68,7 @@ def rig_world(seed: int, **kw) -> tuple[SimWorld, np.ndarray]:
                 cv2.fillConvexPoly(image, cv2.convexHull(px.astype(np.float32)).astype(np.int32), colour)
         return image, stamp
 
-    world.frame = with_holder
-    return world, zero
+    world.frame = covered
 
 
 def in_view(R, t, f: float) -> bool:

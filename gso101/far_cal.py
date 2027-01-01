@@ -30,7 +30,7 @@ import numpy as np
 
 from . import things
 from .kinematics import FIXED_FACE_X, PAN_AXIS_X, Kinematics, Unreachable, grasp_point
-from .outline import ArmShape, hand_off
+from .outline import HALO_PX, ArmShape, hand_off
 from .safety import SafetyError, Surface
 from .self_cal import _photo
 from .skills import Robot, SkillError
@@ -41,7 +41,7 @@ from .table import HALF_MM, MIDDLE_MM, smooth
 HANDS = [(300, -45, 40), (300, -27, 40), (300, -12, 45), (345, -14, 50), (345, -30, 50), (345, -47, 45), (385, -38, 55), (385, -20, 55), (410, -14, 60), (410, -28, 60),
          (385, 50, 55), (385, 58, 55), (345, 60, 45), (345, 51, 45), (300, 55, 40), (300, 62, 40)]
 HAND_MM, OPEN_MM, LYING_MM = 30.0, 30.0, 45.0        # mm: how high above the desk, how far open, and how tall something forgotten on the desk may be
-SEEN, FEWEST, A_SIDE = 0.6, 6, 2                    # a picture counts if outline.hand_off matches this well; so many are needed, and so many on either side to tell left from right
+SEEN, FEWEST, A_SIDE = 0.7, 6, 2                    # a picture counts if outline.hand_off matches this well; so many are needed, and so many on either side to tell left from right
 TAKES_OVER = 5.0                # mm: beyond the upright hand's reach, over this distance, the correction comes in
 STRANGE = 20.0                  # mm: a hand farther than this from where the joints put it means something else is wrong
 # where to touch: (mm from the pan axis, bearing deg). The hand leans TOUCH_LEAN every time. Leaning, it is not the middle of the fingertip that touches first but
@@ -139,7 +139,7 @@ def _clear_of(keep_away, radius, bearing):
 def collect_hands(robot: Robot, keep_away=None, say=print, plan=HANDS, folder=None) -> list[dict]:
     """Hold the open hand low over the desk at these places and look for it in the overhead picture. keep_away: where the cube stands. folder: keep the pictures there. Returns one record per
     picture, see outline.hand_off."""
-    out, local = [], grasp_point(OPEN_MM)
+    out, local, halo = [], grasp_point(OPEN_MM), []
     shape = ArmShape((2 * robot.cam.size[0], 2 * robot.cam.size[1]))
     try:
         robot.arm.grip(robot.gripper.pct(OPEN_MM))
@@ -162,11 +162,13 @@ def collect_hands(robot: Robot, keep_away=None, say=print, plan=HANDS, folder=No
             if view is None:
                 say(f"  skipping {radius} mm / {bearing:+d} deg: " + ("it touched something" if touched else "the arm did not come to rest"))
                 continue
-            one = {**hand_off(shape, *view, robot.table), "lean": float(lean), "joints_deg": np.round(view[1], 3).tolist(), "grip_deg": round(float(view[2]), 2)}
+            one = {**hand_off(shape, *view, robot.table, float(np.median(halo)) if halo else HALO_PX), "lean": float(lean), "joints_deg": np.round(view[1], 3).tolist(), "grip_deg": round(float(view[2]), 2)}
             if folder:
                 folder.mkdir(exist_ok=True)
                 cv2.imwrite(str(folder / f"{len(out):02d}.jpg"), view[0], [cv2.IMWRITE_JPEG_QUALITY, 95])
             out.append(one)
+            if one["match"] > SEEN and one["halo"] is not None:
+                halo.append(one["halo"])                                      # on the left only one side of the finger may be in view: how much thicker than the model it looks is known from the right
             far = short(robot.table, one)[1][0]
             say(f"  hand at {radius} mm / {bearing:+d} deg: " + (f"in the photo {abs(far):.0f} mm {'nearer' if far > 0 else 'farther'} than by the joints" if one["match"] > SEEN else "the finger is not seen clearly, does not count"))
     finally:

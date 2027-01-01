@@ -15,6 +15,7 @@ from gso101.safety import Surface
 from gso101.skills import LEANS, Robot, SkillError
 from gso101.table import Table, smooth
 from sim.rehearse import build
+from sim.self_cal import with_holder
 from sim.swap import bench as swap_bench
 from sim.world import AS_THE_REAL_ONE, calibrated_near
 
@@ -151,6 +152,36 @@ def test_an_arm_shorter_than_its_model_reaches_what_the_photo_shows(monkeypatch)
     after = [off(again(), *p) for p in places]
     assert min(before) > 4.5 and max(after) < 3.0 and np.mean(after) < 2.0, (np.round(before, 1), np.round(after, 1), said)
     assert said["pictures"] >= 10 and said["left_mm"][0] < 1.5
+    world.close()
+
+
+def test_the_wrist_camera_in_the_way_is_not_taken_for_the_hand():
+    """As on the real arm the wrist camera and its holder are in the overhead pictures, and straight ahead and a little to the left they cover the fingers (2026-12-31: six of twelve pictures, and the
+    calibration passed with half of what was missing). Such a picture must be refused; the others must be right. The hand is held out at five such places and at the usual ones; on the left the other
+    finger covers one side of it, and the lamp lights one of its faces and not the next."""
+    world, robot = swap_bench(load_yaml("config/tasks/slot_swap.yaml"), far_mm=420.0, box=(620.0, 0.0, 0.0), links_mm=AS_THE_REAL_ONE)
+    with_holder(world)
+    zero, desk = calibrated_near(AS_THE_REAL_ONE)
+    table = robot.table
+    table.zero, table.surface[0] = [a + b for a, b in zip(table.zero, zero)], table.surface[0] + desk
+    robot = Robot(robot.arm, robot.rig, robot.kin.limits, table)
+    robot.start()
+    photo, truth = far_cal._photo, []
+
+    def with_truth(robot):
+        view, hand = photo(robot), world.data.body("gripper")
+        tip = hand.xpos * 1000 + hand.xmat.reshape(3, 3) @ outline.TIP
+        truth.append(cv2.projectPoints(tip[None], cv2.Rodrigues(world.R)[0], world.t, world.K, world.dist)[0].ravel())
+        return view
+    far_cal._photo = with_truth
+    try:
+        hands = far_cal.collect_hands(robot, say=lambda *_: None, plan=[*far_cal.HANDS, (300, 3, 45), (345, 18, 50), (385, 2, 55), (385, 30, 55), (410, 20, 60)])
+    finally:
+        far_cal._photo = photo
+    seen = [h["match"] > far_cal.SEEN for h in hands]
+    off = [np.abs(far_cal.short(table, h)[1] - far_cal.short(table, {**h, "px": t})[1]).max() for h, t in zip(hands, truth)]
+    assert len(hands) == 21 and all(seen[:10]) and sum(seen[10:16]) >= 4 and not any(seen[16:]), [(h["joints_mm"], h["match"]) for h in hands]
+    assert max(o for o, ok in zip(off, seen) if ok) < 1.6, [(h["joints_mm"], ok, round(float(o), 1)) for h, ok, o in zip(hands, seen, off)]          # mm
     world.close()
 
 
