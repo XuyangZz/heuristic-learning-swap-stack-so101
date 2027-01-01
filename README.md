@@ -175,7 +175,7 @@ The default model is `gemini-robotics-er-2-preview`; set `GEMINI_MODEL` in `.env
 | **Overhead camera** | A USB webcam giving 1280×720 MJPG at 30 fps, about 55 cm above the desk and 30 cm in front of the base, looking straight down (tilted less than 15°). Height and place decide where things may stand, [see below](#what-decides-where-things-may-stand). |
 | **Wrist camera** | The same kind of webcam fixed to the gripper, looking towards the fingertips (the SO-ARM100 project has printable mounts). Needed for tasks 2, 3 and `anything`. |
 | **Green mat** | A plain, matte **green** mat under the whole work area. Finding the objects relies on it. |
-| **Calibration sheet** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf), printed on A4, landscape, at 100 % scale. Check its 100 mm line with a ruler. If the arm [calibrates itself](#steps-5-and-6-in-one-go-the-arm-calibrates-itself), task 1 needs no sheet; the wrist camera of tasks 2 and 3 still needs it once (step 7). |
+| **Calibration sheet** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf), printed on A4, landscape, at 100 % ("actual size", not "fit to page"). Check it with a ruler: its line must be 100 mm long, the black-and-white field 270 x 189 mm. If the arm [calibrates itself](#steps-5-and-6-in-one-go-the-arm-calibrates-itself), task 1 needs no sheet; the wrist camera of tasks 2 and 3 still needs it once (step 7). |
 | **Objects** | Task 1: a cube of about 3 cm (any colour except green) and a white paper plate about 14 cm across. Tasks 2 and 3: white 3D-printed parts, see below. |
 | **Computer** | Linux, with USB ports for the arm and both cameras. Also `ffmpeg` (every run is recorded), `v4l-utils` and `psmisc` (checks). |
 | **Power switch** | Something in reach that cuts the arm's power **at once**. |
@@ -398,8 +398,8 @@ and the mat do not move, you do this once.
 The arm stays folded and is not powered up. If a service from an earlier session is running, shut it down first
 (step 9).
 
-1. Take the cube, the plate and everything else off the desk. Measure the line at the bottom right of the printed sheet:
-   it must be exactly 100 mm.
+1. Take the cube, the plate and everything else off the desk. Measure the printed sheet: the line at the bottom right
+   must be exactly 100 mm long, the black-and-white field 270 mm by 189 mm.
 2. Start the web guide on the computer with the cameras, then open http://localhost:8766 (there is a demo button if you
    want to watch first):
 
@@ -479,13 +479,20 @@ With the service from step 6 still running, lay the sheet straight ahead again:
 uv run python tools/calibrate_wrist.py
 ```
 
-The arm hovers over the sheet for a few minutes, trying up to 90 poses (turned and tilted; about half of them are within
-reach), and solves the lens and the camera's place on the gripper. If the pictures disagree by more than 4 px, it solves
-again from those taken with the wrist straight: turning the wrist pulls on the camera cable and bends the camera a
-little. Check `runs/<time>_wrist_camera/fingers.jpg`: the orange shapes should lie on the two fingers.
+Lay the whole sheet where the overhead camera sees it. The arm hovers over it for a few minutes, trying up to 90 poses
+(turned and tilted; about half of them are within reach). The pictures alone give the lens; the joint readings then give the
+camera's place on the gripper. On the way it finds two things no joint reading shows: how far your arm leans sideways (about 2 degrees on the
+authors' arm), and how long its own millimetres are (on the authors' arm 3 % too long near the base: it moves 99 mm where the joints
+say 96). The tasks work in the arm's millimetres too, so nothing has to be done about that.
 
-**It worked if** it ends with `saved to config/wrist_camera.json`. On the authors' arm all the pictures together gave
-5.5 px and the straight ones 2.3 px (at the fingers 10 px is about 1 mm).
+It saves only if the wrist camera then puts the sheet within 5 mm of where the overhead camera sees it; otherwise it says
+what is wrong. Check `runs/<time>_wrist_camera/fingers.jpg`: the orange shapes should lie on the two fingers.
+
+**It worked if** it ends with `saved to config/wrist_camera.json`. On the authors' arm the two cameras agreed to 0.4 mm
+(worked out from the pictures of 2026-12-31; the tool in its present form has not yet been run on the arm itself).
+
+The pictures are kept. After calibrating the arm's joints anew, `tools/calibrate_wrist.py --again runs/<time>_wrist_camera` solves from
+them once more without moving the arm, as long as neither camera has moved since.
 
 Without this calibration the tasks still run, relying on the overhead camera and the arm's readings, and are less
 reliable. Task 3 needs one more step for the wrist camera, with its post and rings on the desk (step 8).
@@ -816,6 +823,7 @@ How the code got here: [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 | Grasps miss on a rig that worked before (`after closing the finger gap is only 3 mm, cube was missed`) | The camera, the base or the mat has probably moved. Run `tools/calibrate.py check`: if the blue line no longer runs through the base, move it back, or shut down the service (step 9) and do steps 5 and 6 again. Or let the arm find the camera again: `tools/self_calibrate.py`. |
 | `self_calibrate.py`: `the outline of the arm does not fit the pictures` | Look at `outline.jpg` in its run folder. The mat must be green and reach under the whole arm, the arm must not be green, and nothing may cover it. Then try again, or go by hand (steps 5 and 6). |
 | `calibrate_wrist.py`: only N pictures showed the sheet | The sheet must be straight ahead and visible to the wrist camera when the hand is above it. |
+| `calibrate_wrist.py`: `not saved: ...` | The line says what is wrong: the sheet is not flat, something moved during the run, the overhead camera and the arm (steps 5 and 6) are off, or the hand could not lean or rise because something stood in the way. The pictures are kept. |
 | Grasps always off to one side, or "the post is not in the ring" again and again | The wrist camera's view of the desk was never calibrated, or the camera was bumped or pulled by its cable: run `tools/check_wrist.py --save` (uses task 3's post and rings), or `tools/calibrate_wrist.py` again. |
 | A ring pops out as the fingers close, or `the fingers closed to 3 mm apart, did not catch` | Photo, arm and wrist camera disagree by a few mm, and the fingers have only 8 mm to spare. Run `tools/check_wrist.py --save`, then `run.py --task ring_stack --practice aim`. |
 | `the rings on the post are in the wrong order` although they are right | Check by eye. The program reads the stack in the overhead photo, and a calibration can come out poor for things high above the desk. Redoing steps 5 and 6 with the sheets pressed flat may fix it. |
