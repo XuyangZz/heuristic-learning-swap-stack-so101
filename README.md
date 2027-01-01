@@ -90,9 +90,9 @@ Add `--harder` to the second line for the harder conditions described above.
 service, a simulated arm behind it:
 
 ```bash
-uv run python -m gso101.service run --sim          # terminal 1
-uv run python tools/calibrate.py arm               # terminal 2: the arm calibration, about 8 minutes
-uv run python run.py --yes                         # terminal 2: the cube into the plate
+uv run python -m gso101.service run --sim   # terminal 1
+uv run python tools/calibrate.py arm        # terminal 2: the arm calibration, about 8 minutes
+uv run python run.py --yes                  # terminal 2: the cube into the plate
 uv run python -m gso101.service stop
 ```
 
@@ -192,8 +192,8 @@ import LeRobot; it checks that the servos hold exactly the values of that file.)
 
 ```bash
 cp config/rig.example.yaml config/rig.local.yaml
-ls -l /dev/serial/by-id/                   # the arm's port
-ls -l /dev/v4l/by-id/ /dev/v4l/by-path/    # the cameras: take the ...-video-index0 links
+ls -l /dev/serial/by-id/                  # the arm's port
+ls -l /dev/v4l/by-id/ /dev/v4l/by-path/   # the cameras: take the ...-video-index0 links
 ```
 
 Fill in `config/rig.local.yaml`; the comments in it say what goes where. Two identical webcams often share one `by-id` name: use
@@ -232,8 +232,8 @@ no hands or sleeves in the picture. The wrist turns up to 95° either way: see t
 power switch, then:
 
 ```bash
-uv run python -m gso101.service run --real --motion     # terminal 1, keep it running
-uv run python tools/self_calibrate.py                   # terminal 2, about 5 minutes
+uv run python -m gso101.service run --real --motion   # terminal 1, keep it running
+uv run python tools/self_calibrate.py                 # terminal 2, about 5 minutes
 ```
 
 **It worked if** it says `passed, saved into the calibration file`, and in `runs/<time>_self_calibration/outline.jpg` the red line runs
@@ -248,7 +248,7 @@ When the camera or the base may have moved, `--check` tells you without moving t
 For tasks 2 and 3. Lay the whole sheet straight ahead of the arm, where the overhead camera sees it, with the service still running:
 
 ```bash
-uv run python tools/calibrate_wrist.py                  # a few minutes, up to 90 poses
+uv run python tools/calibrate_wrist.py   # a few minutes, up to 90 poses
 ```
 
 **It worked if** it ends with `saved to config/wrist_camera.json`, and in `runs/<time>_wrist_camera/fingers.jpg` the orange shapes lie on
@@ -272,8 +272,8 @@ It worked if it says `local check: passed`.
 works three times in a row, then the whole swap:
 
 ```bash
-uv run python run.py --task slot_swap --practice pull --times 3      # pull the bar out, put it back
-uv run python run.py --task slot_swap --practice shift --times 3     # also move above the other slot
+uv run python run.py --task slot_swap --practice pull --times 3    # pull the bar out, put it back
+uv run python run.py --task slot_swap --practice shift --times 3   # also move above the other slot
 uv run python run.py --task slot_swap --times 3
 ```
 
@@ -285,14 +285,14 @@ only turns one way and cannot take the box at every angle. Then put `wrist_check
 fingers on our arm:
 
 ```bash
-uv run python tools/check_wrist.py --save                  # about 1.5 minutes, high above the parts
-uv run python run.py --task ring_stack --practice aim      # about 3 minutes, puts a ring down here and there
+uv run python tools/check_wrist.py --save               # about 1.5 minutes, high above the parts
+uv run python run.py --task ring_stack --practice aim   # about 3 minutes, puts a ring down here and there
 ```
 
 Then practise and stack:
 
 ```bash
-uv run python run.py --task ring_stack --practice touch    # the hand must back off when it touches the desk
+uv run python run.py --task ring_stack --practice touch   # the hand must back off when it touches the desk
 uv run python run.py --task ring_stack --practice pick --times 3
 uv run python run.py --task ring_stack --practice hover --times 3
 uv run python run.py --task ring_stack
@@ -322,14 +322,14 @@ out there, tasks 2 and 3 first bring nearer what stands too far and then work as
    minutes and **goes on by itself**: keep your hands away. It worked if the last line begins with `passed`.
 
    ```bash
-   uv run python tools/calibrate.py far                 # about 12 minutes
+   uv run python tools/calibrate.py far   # about 12 minutes
    ```
 
 ### 9. Shut down
 
 ```bash
-uv run python -m gso101.service rest        # fold up
-uv run python -m gso101.service release     # switch the servos off
+uv run python -m gso101.service rest      # fold up
+uv run python -m gso101.service release   # switch the servos off
 uv run python -m gso101.service stop
 ```
 
@@ -340,8 +340,8 @@ folder: "Draw test layouts for my desk." What it has to do is written in
 [.agents/skills/test-layouts/SKILL.md](.agents/skills/test-layouts/SKILL.md). Or do it yourself:
 
 ```bash
-uv run python tools/trials.py plan --task cube_plate --n 10          # without an arm add --sim --far 420
-git add results && git commit -m "trial plan: cube_plate"            # before the first trial
+uv run python tools/trials.py plan --task cube_plate --n 10   # without an arm add --sim --far 420
+git add results && git commit -m "trial plan: cube_plate"     # before the first trial
 ```
 
 <img src="docs/trial_layouts.jpg" width="520" alt="Ten numbered outlines of the slot box, spread over a coloured half ring around the arm">
@@ -350,9 +350,9 @@ The area where the arm gets to and the camera sees things whole is cut into as m
 one random spot, whether or not the program manages it there. For each trial, with the service running:
 
 ```bash
-uv run python tools/trials.py next results/<folder>                  # a picture of where to put the things
-uv run python tools/trials.py go results/<folder>                    # checks they are there, then the arm moves
-uv run python tools/trials.py judge results/<folder> yes             # or no, with --note "what happened"
+uv run python tools/trials.py next results/<folder>        # a picture of where to put the things
+uv run python tools/trials.py go results/<folder>          # checks they are there, then the arm moves
+uv run python tools/trials.py judge results/<folder> yes   # or no, with --note "what happened"
 ```
 
 `tools/trials.py report` then writes the table. The tool enforces the rules: fixed rules decide, no neural network; nothing runs unless the
@@ -454,11 +454,11 @@ Neither is part of the results above. Both need a [Gemini key](https://aistudio.
 Google. The free tier allows 20 calls a day.
 
 ```bash
-uv run python run.py --brain gemini                                                          # Gemini decides, the motions stay the same
-uv run python run.py --task anything --brain gemini --say "put the glue stick in the plate"  # real arm only
+uv run python run.py --brain gemini   # Gemini decides, same motions
+uv run python run.py --task anything --brain gemini --say "put the glue stick in the plate"
 ```
 
-The second takes small objects, up to 5 cm across, 6 cm high and 100 g, not green and not transparent: 190 of 200 in simulation, not measured on a
+The second runs on the real arm only and takes small objects, up to 5 cm across, 6 cm high and 100 g, not green and not transparent: 190 of 200 in simulation, not measured on a
 real arm. Gemini can misread a photo; the program then asks for a person.
 
 ## Repository layout

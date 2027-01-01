@@ -49,8 +49,8 @@
 站到电源开关旁边，然后：
 
 ```bash
-uv run python -m gso101.service run --real --motion     # 终端一，一直开着
-uv run python tools/calibrate.py arm                    # 终端二，约 4 分钟
+uv run python -m gso101.service run --real --motion   # 终端一，一直开着
+uv run python tools/calibrate.py arm                  # 终端二，约 4 分钟
 ```
 
 你会看到：
@@ -68,7 +68,7 @@ uv run python tools/calibrate.py arm                    # 终端二，约 4 分�
 ## 用眼睛核对
 
 ```bash
-uv run python tools/calibrate.py check                  # 存一张带坐标网格的照片，机械臂不动
+uv run python tools/calibrate.py check   # 存一张带坐标网格的照片，机械臂不动
 ```
 
 - 粗蓝线应当从底座中间穿过。

@@ -70,9 +70,9 @@ uv run python tools/trials.py sim results/<上一条命令给出的文件夹> --
 **把真机流程空跑一遍。** 给自己的机械臂上电之前值得做一次。程序和后台服务都和真机一样，只是背后换成仿真的机械臂：
 
 ```bash
-uv run python -m gso101.service run --sim          # 终端一
-uv run python tools/calibrate.py arm               # 终端二：校准机械臂，约 8 分钟
-uv run python run.py --yes                         # 终端二：方块放进盘子
+uv run python -m gso101.service run --sim   # 终端一
+uv run python tools/calibrate.py arm        # 终端二：校准机械臂，约 8 分钟
+uv run python run.py --yes                  # 终端二：方块放进盘子
 uv run python -m gso101.service stop
 ```
 
@@ -163,8 +163,8 @@ lerobot-calibrate --robot.type=so101_follower --robot.port=/dev/ttyACM0 --robot.
 
 ```bash
 cp config/rig.example.yaml config/rig.local.yaml
-ls -l /dev/serial/by-id/                   # 机械臂的串口
-ls -l /dev/v4l/by-id/ /dev/v4l/by-path/    # 相机：用带 ...-video-index0 的链接
+ls -l /dev/serial/by-id/                  # 机械臂的串口
+ls -l /dev/v4l/by-id/ /dev/v4l/by-path/   # 相机：用带 ...-video-index0 的链接
 ```
 
 填 `config/rig.local.yaml`，每一项写什么，文件里都有注释。两个同型号的摄像头常常共用一个 `by-id` 名字，那就用 `by-path`，并且别再换 USB 口。然后把机械臂折成休息姿势（断电时它要能自己待住），打开电源，运行只读检查：
@@ -195,8 +195,8 @@ uv run python tools/preflight.py --servos
 清空手臂前面的桌面：底座周围 35 cm 以内不能有高过 4 cm 的东西，折叠着的夹爪正前方什么都别放，画面里不要有手和袖子。手腕会向两边各转到 95°，看一下腕部相机的线够不够长。站到电源开关旁边，然后：
 
 ```bash
-uv run python -m gso101.service run --real --motion     # 终端一，一直开着
-uv run python tools/self_calibrate.py                   # 终端二，约 5 分钟
+uv run python -m gso101.service run --real --motion   # 终端一，一直开着
+uv run python tools/self_calibrate.py                 # 终端二，约 5 分钟
 ```
 
 **怎样算过：** 出现 `passed, saved into the calibration file`，并且 `runs/<时间>_self_calibration/outline.jpg` 里的红线贴着手臂的边。它信不过自己的结果时，会说明原因，什么都不保存；那就改用[人工标定](docs/calibrate-by-hand.zh-CN.md)。目前它只在一条真机械臂上跑过，就是我们这条。
@@ -208,7 +208,7 @@ uv run python tools/self_calibrate.py                   # 终端二，约 5 分�
 任务二、三要做。把整张标定纸放在手臂正前方、头顶相机看得到的地方，服务保持运行：
 
 ```bash
-uv run python tools/calibrate_wrist.py                  # 几分钟，最多摆 90 个姿势
+uv run python tools/calibrate_wrist.py   # 几分钟，最多摆 90 个姿势
 ```
 
 **怎样算过：** 最后出现 `saved to config/wrist_camera.json`，并且 `runs/<时间>_wrist_camera/fingers.jpg` 里的橙色形状压在两根手指上。
@@ -228,8 +228,8 @@ uv run python run.py
 **任务二：白条换到另一个槽。** 盒子可以转任意角度。头几次把它放在 [docs/slot_box_area.jpg](docs/slot_box_area.jpg) 的绿色区域，槽对着底座，这样不用先拖。前半段连续成功三次，再做完整的换槽：
 
 ```bash
-uv run python run.py --task slot_swap --practice pull --times 3      # 拔出白条，再放回去
-uv run python run.py --task slot_swap --practice shift --times 3     # 再加上移到另一个槽上方
+uv run python run.py --task slot_swap --practice pull --times 3    # 拔出白条，再放回去
+uv run python run.py --task slot_swap --practice shift --times 3   # 再加上移到另一个槽上方
 uv run python run.py --task slot_swap --times 3
 ```
 
@@ -238,14 +238,14 @@ uv run python run.py --task slot_swap --times 3
 **任务三：两个环套上柱子。** 柱子和两个环放在 [docs/ring_area.jpg](docs/ring_area.jpg) 的绿色区域，彼此隔开 5 cm 以上。先让程序量出腕部相机和照片差多少；在我们的机械臂上，不做这一步环会被挤飞：
 
 ```bash
-uv run python tools/check_wrist.py --save                  # 约 1.5 分钟，在零件上方较高处动
-uv run python run.py --task ring_stack --practice aim      # 约 3 分钟，把环放到几个地方
+uv run python tools/check_wrist.py --save               # 约 1.5 分钟，在零件上方较高处动
+uv run python run.py --task ring_stack --practice aim   # 约 3 分钟，把环放到几个地方
 ```
 
 然后练习，再套：
 
 ```bash
-uv run python run.py --task ring_stack --practice touch    # 碰到桌面时，手应当退回来
+uv run python run.py --task ring_stack --practice touch   # 碰到桌面时，手应当退回来
 uv run python run.py --task ring_stack --practice pick --times 3
 uv run python run.py --task ring_stack --practice hover --times 3
 uv run python run.py --task ring_stack
@@ -269,14 +269,14 @@ uv run python run.py --task ring_stack
 4. **标定远处**，放在所有标定的最后；每次重新自动标定，或重新跑 `calibrate.py arm` 之后，都要重做。桌上只留方块，放在左前方，[红线以内全部清空](docs/far_cal_layout.jpg)。舵机热了，手臂会折起来等几分钟，然后**自己接着动**，手不要伸进去。最后一行以 `passed` 开头就是过了。
 
    ```bash
-   uv run python tools/calibrate.py far                 # 约 12 分钟
+   uv run python tools/calibrate.py far   # 约 12 分钟
    ```
 
 ### 9. 收工
 
 ```bash
-uv run python -m gso101.service rest        # 折叠
-uv run python -m gso101.service release     # 舵机断力
+uv run python -m gso101.service rest      # 折叠
+uv run python -m gso101.service release   # 舵机断力
 uv run python -m gso101.service stop
 ```
 
@@ -285,8 +285,8 @@ uv run python -m gso101.service stop
 我们的题目是我们的；东西能放在哪，取决于你的相机和机械臂，所以**请画你自己的**。在这个文件夹里对编程 agent 说“给我的桌面画测试题”，它要做什么都写在[.agents/skills/test-layouts/SKILL.md](.agents/skills/test-layouts/SKILL.md) 里。也可以自己来：
 
 ```bash
-uv run python tools/trials.py plan --task cube_plate --n 10          # 没有机械臂就加 --sim --far 420
-git add results && git commit -m "trial plan: cube_plate"            # 第一题开跑前就提交
+uv run python tools/trials.py plan --task cube_plate --n 10   # 没有机械臂就加 --sim --far 420
+git add results && git commit -m "trial plan: cube_plate"     # 第一题开跑前就提交
 ```
 
 <img src="docs/trial_layouts.jpg" width="520" alt="机械臂周围的彩色半环上，铺开十个带编号的盒子轮廓">
@@ -294,9 +294,9 @@ git add results && git commit -m "trial plan: cube_plate"            # 第一题
 手臂够得到、相机看得全的桌面，有几题就切成几块同样大的，每块里随机取一个位置，不管程序在那里做不做得到。服务开着，每一题依次：
 
 ```bash
-uv run python tools/trials.py next results/<文件夹>                  # 一张图，标出东西该放哪
-uv run python tools/trials.py go results/<文件夹>                    # 先核对摆放，再让机械臂动
-uv run python tools/trials.py judge results/<文件夹> yes             # 或 no，可加 --note "发生了什么"
+uv run python tools/trials.py next results/<文件夹>        # 一张图，标出东西该放哪
+uv run python tools/trials.py go results/<文件夹>          # 先核对摆放，再让机械臂动
+uv run python tools/trials.py judge results/<文件夹> yes   # 或 no，可加 --note "发生了什么"
 ```
 
 最后用 `tools/trials.py report` 写出表格。规矩由工具来守：由固定规则做决定，不用神经网络；代码和计划里写的版本不一致就不运行；按顺序做，不能重做，也不能跳过。`trials.py sim` 在仿真里跑同样的题，仿真的相机挂得和你的一样。
@@ -373,11 +373,11 @@ uv run python tools/trials.py judge results/<文件夹> yes             # 或 no
 两样都不在上面的结果里。都要在 `.env` 里写上 [Gemini 密钥](https://aistudio.google.com/apikey)（从 `.env.example` 复制），照片会发给 Google。免费额度每天 20 次。
 
 ```bash
-uv run python run.py --brain gemini                                            # 由 Gemini 做决定，动作还是同一套
-uv run python run.py --task anything --brain gemini --say "把胶棒放进盘子"      # 只能在真机上
+uv run python run.py --brain gemini   # 由 Gemini 做决定，动作还是同一套
+uv run python run.py --task anything --brain gemini --say "把胶棒放进盘子"
 ```
 
-第二条能拿小物件：不超过 5 cm 宽、6 cm 高、100 g，不能是绿色或透明的。仿真 200 次成 190 次，真机上还没测过。Gemini 可能看错照片，这时程序会停下来请人。
+第二条只能在真机上用，能拿小物件：不超过 5 cm 宽、6 cm 高、100 g，不能是绿色或透明的。仿真 200 次成 190 次，真机上还没测过。Gemini 可能看错照片，这时程序会停下来请人。
 
 ## 目录
 

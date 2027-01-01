@@ -62,8 +62,8 @@ the folded fingertips and 12 to 15 cm to their left. Straight ahead is where the
 Stand by the power switch, then:
 
 ```bash
-uv run python -m gso101.service run --real --motion     # terminal 1, keep it running
-uv run python tools/calibrate.py arm                    # terminal 2, about 4 minutes
+uv run python -m gso101.service run --real --motion   # terminal 1, keep it running
+uv run python tools/calibrate.py arm                  # terminal 2, about 4 minutes
 ```
 
 What you should see:
@@ -84,7 +84,7 @@ cube back front left** (it may now lie where the arm touches the desk), and run 
 ## Check by eye
 
 ```bash
-uv run python tools/calibrate.py check                  # saves a picture with the coordinate grid; nothing moves
+uv run python tools/calibrate.py check   # saves a picture with the coordinate grid; nothing moves
 ```
 
 - The thick blue line should run through the middle of the base.
