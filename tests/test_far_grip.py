@@ -12,7 +12,7 @@ import cv2          # noqa: E402
 
 from gso101 import skills
 from gso101.fetch import at
-from gso101.kinematics import PAN_AXIS_X, TIP_Z
+from gso101.kinematics import PAN_AXIS_X, TIP_Z, grasp_point
 from gso101.skills import FARTHER_MM, FARTHEST_MM, PAST_MM, ROUND_END, Robot, SkillError
 from gso101.slot_eye import SlotEye
 from gso101.slots import Slots
@@ -37,6 +37,21 @@ def test_the_aim_is_in_the_middle_of_what_holds(lean):
     fine = [d for d in np.arange(-12.0, 20.0, 0.25) if holds(d, lean, 6.0, 12.0) > 2.5]
     aim = PAST_MM * np.sin(np.radians(lean))
     assert min(fine) > -2.5 and fine[0] + 3.0 < aim < fine[-1] - 3.0, (fine[0], aim, fine[-1])
+
+
+@pytest.mark.parametrize("skew", [0.0, 25.0, -25.0])
+def test_beyond_the_middle_but_still_between_the_fingers(skew):
+    """A cube that is turned is taken with the fingers closing askew. What is aimed beyond its middle has to go along the finger faces: straight outwards instead, one finger came 2 mm nearer and landed on
+    top of the cube, 38 cm out (2027-01-01, simulation)."""
+    world, robot = stack.bench(load_yaml("config/tasks/ring_stack.yaml"), seed=1, far_mm=anywhere.FAR)
+    try:
+        xy, local = np.array([230.0, 290.0]), grasp_point(28.0, 8.0)
+        straight = np.degrees(np.arctan2(xy[1], xy[0] - PAN_AXIS_X)) + 90.0
+        down, more = (lambda f: (f[1][-1], f[4]))(robot._posture(xy, 12.0, local, [straight + skew], 45.0, 44.0, False, 28.0, around=True, past=5.0))
+        beyond, closing = robot.kin.point(down, local + [more, 0.0, 0.0])[:2] - xy, np.radians(straight + skew)
+        assert abs(np.hypot(*beyond) - 5.0) < 0.6 and abs(beyond @ [np.cos(closing), np.sin(closing)]) < 0.6, beyond          # as far as asked, and as far from one finger as from the other
+    finally:
+        world.close()
 
 
 def _ring(arm: str, xy, seed=1):

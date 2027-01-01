@@ -485,14 +485,14 @@ class Robot:
     def _leans(self) -> tuple:
         return LEANS if self.env.far > self.env.ws["radius_mm"][1] else LEANS[:1]
 
-    def _posture(self, xy, height, local, yaws, lean, gap: float, round_: bool = True, top: float = 0.0, around: bool = False):
+    def _posture(self, xy, height, local, yaws, lean, gap: float, round_: bool = True, top: float = 0.0, around: bool = False, past: float = 0.0):
         """Postures above xy (at travel height) and straight down to height, with the hand leaning lean degrees outwards: (hover, down, height, skew, more), or None.
         gap is how far the fingers are open on the way; round_ says the closing direction is free (a round thing), else only yaws will do, and the height may
         go up so that the lower of two unlevel tips clears the table, but not so far that the higher one misses a thing top mm tall (0 means no such limit).
         skew is how far the closing direction is off straight across the arm. around: the open fingers come down around something. Lowered by the shoulder alone they still come in towards the
         arm beside its top (SLIDE_MM); straight across the arm that is along the finger faces, but askew one finger comes nearer, and landed on top of the cube. So they open wider: by more on
-        each side."""
-        options = []
+        each side. past: end up this far beyond xy, along the finger faces: straight outwards instead, askew, one finger landed on the cube again (2027-01-01)."""
+        options, middle = [], np.asarray(xy, float)
         if self._too_far(xy, height, lean):
             return None
         if not lean:
@@ -515,6 +515,8 @@ class Robot:
                 off_face = lambda y: min((abs(float(_wrap(y - f, 90.0 if len(yaws) > 1 else 180.0))) for f in yaws), default=0.0)
                 order = sorted([*faces, *(b + 90.0 + d for d in (0.0, 10.0, -10.0, 20.0, -20.0, 30.0, -30.0))], key=lambda y: (off_face(y), abs(skew(y))))
             for yaw in order:
+                along = np.radians(b + skew(yaw))
+                xy = middle + past * np.array([np.cos(along), np.sin(along)])
                 more = SLIDE_MM * np.sin(np.radians(abs(skew(yaw)))) if around else 0.0
                 wide, point = gap + 2 * more, np.asarray(local, float) + [more, 0.0, 0.0]
                 apart = wide * np.sin(np.radians(lean)) * np.sin(np.radians(abs(skew(yaw))))       # how much higher one tip is than the other
@@ -683,7 +685,6 @@ class Robot:
             raise SkillError("holding", f"already holding {self.holding['name']}")
         xy = np.asarray(xy, float)
         self._learn(name, xy)
-        out = (xy - [PAN_AXIS_X, 0.0]) / max(float(np.hypot(xy[0] - PAN_AXIS_X, xy[1])), 1e-9)
         # The leaning hand goes down on an arc round the shoulder, 13 to 21 mm from 8 cm up, and the way down is worked out backwards from where it has to end. That end is farther out than the
         # middle of the thing: with the tips right over it the fingers hold a low thing by its near edge, and being 1 or 2 mm short they squeeze it away
         past = lambda lean: PAST_MM * np.sin(np.radians(lean)) + (0.0 if own else self.farther) if lean else 0.0
@@ -699,7 +700,7 @@ class Robot:
             # edge, where it swings when lifted, and scrape along the table
             half, higher = _height(spec["shape"]) / 2, 4.0 + PAD_MM * np.sin(np.radians(lean))
             low = tip if not lean else max(tip, higher if higher < half else min(half, 4.0 + lip(lean)))          # a flat thing: as low as the lower edge allows, there is little to hold it by
-            found = self._posture(xy + share * past(lean) * out + short(lean), low, open_local, yaws, lean, width + 2 * side, round_, _height(spec["shape"]), around=True)
+            found = self._posture(xy + short(lean), low, open_local, yaws, lean, width + 2 * side, round_, _height(spec["shape"]), around=True, past=share * past(lean))
             if found and onto is not None and len(leans) > 1:        # it must be able to go on from there
                 if not self.env.allows_target(*onto):
                     raise SkillError("out_of_reach", f"the drop point ({onto[0]:.0f}, {onto[1]:.0f}) mm is outside the workspace, move it")
