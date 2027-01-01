@@ -88,7 +88,7 @@ the simulated camera hangs where theirs does. A failure here is worth knowing; i
 
 This moves the arm. Follow the safety rules in AGENTS.md: they stand at the power switch and say yes to every single run.
 For each trial `next` (a picture of where the things go), they place them, `go`, they say whether it worked, `judge`; at the end
-`report`. README, "Scored trials", explains the rules it enforces. A plan drawn with `--sim` cannot be used here, its camera hangs
+`report`. README, "Measure your own success rate", explains the rules it enforces. A plan drawn with `--sim` cannot be used here, its camera hangs
 elsewhere: draw one for their desk.
 
 ## When you are done, tell them
