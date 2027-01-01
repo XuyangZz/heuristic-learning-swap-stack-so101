@@ -94,8 +94,8 @@ little and, from `47f24f2` on, joints as sticky as recorded on our arm.
 | | harder, but the joints not that sticky yet | 40 of 40 | 40 of 40 | **35 of 40**; with fallen rings put right and the new far motion 50 of 50 |
 
 Task 1 with the photo 2.5 mm off: 239 of 240 other layouts. Where it failed, the program stopped and said so; once, in v2.2, both rings were on but the flat
-one sat askew, and the simulator does not count that. Each version also ran ten layouts per task before it was frozen; all those records are in
-[results/](../results).
+one sat askew, and the simulator does not count that. Each version also ran ten layouts per task before it was frozen; those records are in
+[results/](../results), and there, next to the plans of `aca96ee`, those of this version too (`sim_7747e3e.jsonl`, `sim_harder_7747e3e.jsonl`).
 
 ## Rounds of changes after feedback from the real arm
 
