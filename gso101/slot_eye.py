@@ -5,7 +5,7 @@ from the joint readings; then real edges are searched for along the outlines, sh
 which gives the positions of the bar and of the box relative to the camera. Both are in one picture at similar distances,
 so a slightly wrong focal length hardly affects "how far off".
 
-The cable pulls the camera a few degrees crooked, so the rough estimate can be several millimetres off and edges are
+The arm leans a degree or two more than the joints say, so the rough estimate can be several millimetres off and edges are
 easily confused: the short side of a slot mouth is exactly 5 mm from the short side of the box. So calibrate once right
 after gripping (calibrate):
 then the bar still stands in the slot and the offset between the two is known; if it does not match, something was
@@ -21,7 +21,7 @@ import numpy as np
 
 from .kinematics import TIP_Z, grasp_point
 from .slots import Slots
-from .wrist import WristCam
+from .wrist import TRUE_FINGERS_MM, WristCam
 
 ROUNDS = ((30, 8.0), (16, 4.0), (9, 2.0), (6, 1.2))         # per round: search for edges this many pixels either side of the outline, and above what error a point is an outlier
 NEAR = ((9, 2.5), (7, 1.5), (5, 1.0))                       # the rough position is known, search only nearby
@@ -61,12 +61,12 @@ class SlotEye:
     def __init__(self, cam: WristCam, geo: Slots, desk: WristCam | None = None):
         """cam is the calibration for looking at things in the hand, desk for things on the table: in the air the hand is a degree or two crooked, which the joint readings do not show; it does not matter for the nearby bar but is a few mm on the box on the table. Without desk, cam serves for both."""
         self.cam, self.geo, self.desk = cam, geo, desk or cam
+        self.fingers = [cam.project(f).astype(np.float32) for f in TRUE_FINGERS_MM]
         self.fix = np.eye(3), np.zeros(3)               # how far the camera really sits from where calibration says (rotation and translation in camera coordinates), measured in calibrate
 
     def pixels(self, x):
         """Points in camera coordinates (mm) to pixels."""
-        u = x[..., :2] / np.maximum(x[..., 2:], 1.0)
-        return u * (1 + self.cam.k1 * (u**2).sum(-1, keepdims=True)) * self.cam.f + self.cam.centre
+        return self.cam.pixels(x)
 
     def _seen(self, r, p, cam: WristCam):
         """Orientation and position in hand coordinates, converted to camera coordinates."""
@@ -167,7 +167,7 @@ class SlotEye:
         away = np.minimum(cv2.distanceTransform(255 - g, cv2.DIST_L2, 3), 8.0)
         p = np.vstack([np.asarray(a, float) + (np.asarray(b, float) - a) * np.linspace(0.05, 0.95, 8)[:, None] for a, b in self._box_lines(r, t, y_slot)])
         hidden = np.zeros_like(g)
-        for m in (*self.cam.fingers, self._hull(self.geo.bar, *bar, 8.0)):
+        for m in (*self.fingers, self._hull(self.geo.bar, *bar, 8.0)):
             cv2.fillConvexPoly(hidden, np.round(m).astype(np.int32), 1)
         h, w = g.shape
         far, wide, step = SPAN
@@ -257,7 +257,7 @@ class SlotEye:
 
     def find_bar(self, lab, r, t):
         """The bar standing in the slot. It is upright and aligned with the box, so only its position is sought."""
-        return self.fit(lab, self._top_lines(), r, t, self.cam.fingers, loose=LOOSE * [0.02, 0.02, 1, 1, 1, 1])
+        return self.fit(lab, self._top_lines(), r, t, self.fingers, loose=LOOSE * [0.02, 0.02, 1, 1, 1, 1])
 
     def find_foot(self, lab, r, t, box, y_slot: float, turned: bool = True):
         """Where the bottom edge of the lifted bar is. (r, t) is the rough position, box the already recognised box. Returns (rotation, translation, share matched).
@@ -278,7 +278,7 @@ class SlotEye:
         for pitch, rolls in PITCHES if turned else PITCHES[:1]:
             for roll in rolls:
                 turn = _rot(np.radians([roll, pitch, 0.0]))
-                found = self.fit(lab, lines, r @ turn, t + r @ (hold - turn @ hold), self.cam.fingers, NEAR, LOOSE * [0.6, 1, 1, 0.3, 0.3, 0.3], skip)
+                found = self.fit(lab, lines, r @ turn, t + r @ (hold - turn @ hold), self.fingers, NEAR, LOOSE * [0.6, 1, 1, 0.3, 0.3, 0.3], skip)
                 best = max(best, found, key=lambda v: v[2])
             if best[2] > GOOD:
                 break
@@ -286,4 +286,4 @@ class SlotEye:
 
     def find_box(self, lab, r, t, bar, y_slot: float):
         """The slot box. y_slot is the y, in box coordinates, of the slot the bar is at: its long side is next to the bar and easily confused, so only the short side towards the camera is used."""
-        return self.fit(lab, self._box_lines(r, t, y_slot), r, t, [*self.cam.fingers, self._hull(self.geo.bar, *bar, 8.0)])
+        return self.fit(lab, self._box_lines(r, t, y_slot), r, t, [*self.fingers, self._hull(self.geo.bar, *bar, 8.0)])

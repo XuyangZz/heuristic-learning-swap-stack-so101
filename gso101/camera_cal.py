@@ -190,8 +190,9 @@ def solve(sheets, gap_mm: float, rough: TableCamera, centre_spread: float = 30.0
     sheet to the front edge of the base.
 
     Solved together: the lens (focal length, pixel aspect, centre, two distortion terms), the camera pose, and where
-    the other two sheets lie. The pixel aspect must not be dropped: our camera is 1 % taller than wide, and without it
-    the error was 0.6 px, a false "sheet not flat". With all sheets flat the focal length is hardly observable and comes
+    the other two sheets lie. The pixel aspect must not be dropped: without it the error was 0.6 px, a false "sheet not
+    flat". It stands for the sheet, whose print was 1 % longer one way than the other (measured 2026-12-31), not for the camera; to a camera
+    looking straight down on sheets that all lie the same way it is the same. With all sheets flat the focal length is hardly observable and comes
     from the starting value (from the measured camera height if the settings give no focal length); it only affects
     things above the desk, and 4 % off means about 0.6 mm on the cube height.
     """
