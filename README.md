@@ -10,7 +10,7 @@ runs, no demonstrations were recorded, nothing was trained.
 
 *The real arm. **1**: a cube 38 cm away goes into the plate. **2**: the bar goes into the other slot, seen from the wrist camera.
 **3**: two rings go onto the post, also from the wrist. Number 2 is a scored trial. Numbers 1 and 3 are from an unscored rehearsal;
-cut from 3 are the five tries before the flat ring went on and the way to the tall ring. Sped up 2 to 5 times.*
+cut from 3 are the first five tries with the flat ring and the way to the tall one. Sped up 2 to 5 times.*
 
 ## Results
 
@@ -422,10 +422,11 @@ Sonnet 5.6), Google Antigravity part of task 3. A person sets the goals, places 
 ## Known gaps
 
 - **Tasks 1 and 3 have no scored trials yet**, and the ten of task 2 were all near the arm.
-- **Far out the leaning hand ended 4 to 8 mm short** of where the joints said. That is why task 2 failed far out in the rehearsal and why the flat
-  ring took six tries. The cause has been found and fixed in the program since; not run on the arm again yet.
-- **The wrist camera calibration (step 7) was solved anew** after it had failed on the arm. On the pictures taken then, the new one puts the sheet within
-  0.4 mm of where the overhead camera sees it, the old one 12 mm. Not run on the arm again yet either.
+- **With the hand leaning, the arm ended up to 5 mm beside where the program thought**, because the self-calibration had only seen the hand upright and
+  near. That is one reason why task 2 failed far out in the rehearsal. Changed since; not run on the arm again yet.
+- **The wrist camera calibration (step 7) had failed on the arm and was solved anew.** With the older one, about 7 mm off sideways, the program took a ring
+  that was on the post for one beside it, and lifted it off again. On the pictures of that day the new one agrees with the overhead camera
+  to 0.4 mm, the old way to 12 mm. Not run on the arm again yet either.
 - **Only one arm so far, ours.** Drivers, calibration and tasks have not been tried on another SO-101, with other cameras or other light.
 - **A ring that was just set down can be missed** when it is gripped again: it slides a few millimetres as the fingers open.
 - **After a calibration with the sheet** a correct stack of rings is often read as "wrong order". The arm's own calibration does not have this problem nearly

@@ -27,8 +27,8 @@ program or the way of drawing changed before their turn came.
 | Task 1 | near | done in 29 s, 3 mm from the plate's middle |
 | Task 1 | cube and plate 38 cm out | done in 33 s, 5 mm from the middle |
 | Task 2 | 24 cm out, a little too far for the upright hand | done in 44 s: it dragged the box nearer first, then swapped |
-| Task 2 | 41 cm out, lying crosswise | **failed.** In the photo both slots looked equally white, and it tried the wrong one first. Then the leaning hand ended 4 to 8 mm short and twisted the box away, and pushing it round moved it to 44 cm, out of reach. It stopped and asked for a person, and did not claim success |
-| Task 3 | near | done in 220 s. The flat ring went on at the sixth try, for the same reason; each try pushed the post outwards, 3 cm in all. The tall ring went on at once |
+| Task 2 | 41 cm out, lying crosswise | **failed.** In the photo both slots looked equally white, and it tried the wrong one first. Then the leaning hand ended about 5 mm short and twisted the box away, and pushing it round moved it to 44 cm, out of reach. It stopped and asked for a person, and did not claim success |
+| Task 3 | near | done in 220 s. The flat ring took six tries. It was on the post at the first one already, but the wrist camera's calibration was about 7 mm off sideways, so the program believed it beside the post and took it off again. Each try pushed the post outwards, 3 cm in all. The tall ring went on at once |
 | Task 3 | far out | not run |
 
 ## Earlier, before the code was prepared for release
