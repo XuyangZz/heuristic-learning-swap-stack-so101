@@ -41,7 +41,8 @@ PLACES = [(225, -15, 0, 0), (240, 8, 0, 75), (195, 33, 0, 0), (320, 27, 30, 0), 
           (198, 32, 30, 0), (238, 24, 0, -75), (225, 0, 0, 75)]
 PARK = {0.0: 230.0, 15.0: 230.0, 30.0: 260.0, 45.0: 290.0, 60.0: 330.0, 70.0: 360.0}          # where to put the cube back, by lean, if a place cannot be reached
 LARGE = 300.0                   # mm2: something smaller than this on the desk is a mark or a thread
-HOT, COOL = 52.0, 46.0          # degrees C: fold up and wait at the first, go on at the second. Stretched out, the shoulder warms by some 8 degrees a minute; at 60 the arm refuses to move
+HOT, COOL = 55.0, 50.0          # degrees C: fold up and wait at the first, go on at the second; at 60 the arm refuses to move. Measured on 2026-12-31: at work the shoulder warms by half a degree a minute,
+                                # holding still stretched out by up to 8; folded it cools by half a degree a minute, and with the torque on it never gets much below 45. Down to 46 took a quarter of an hour
 NOISE = 1.2                     # mm: how well one placement is measured
 # mm: how far letting go may shift the cube: upright, along the closing direction; leaning, along it; leaning, away from the arm; the same per mm that it drops
 SLIPS = np.array([2.0, 2.0, 0.5, 1.0])
@@ -95,7 +96,7 @@ def cool(robot: Robot, say=print) -> None:
 
     if hottest() < HOT:
         return
-    say(f"  a servo is at {hottest():.0f} C; folding up until it is at {COOL:.0f}, a few minutes")
+    say(f"  a servo is at {hottest():.0f} C; folding up until it is at {COOL:.0f}. That takes up to ten minutes; then the arm goes on by itself, so do not leave, and keep your hands away")
     robot.rest()
     while hottest() > COOL:
         time.sleep(20)

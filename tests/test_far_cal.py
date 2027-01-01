@@ -352,7 +352,7 @@ def test_aim_only_shifts_and_turns():
 
 def test_hot_servos_get_a_rest(bench, monkeypatch):
     _, robot = bench
-    heat, waited, folded = iter([55.0, 55.0, 50.0, 47.0, 45.0]), [], []
+    heat, waited, folded = iter([far_cal.HOT + 2, far_cal.HOT + 2, far_cal.COOL + 3, far_cal.COOL + 1, far_cal.COOL - 1]), [], []
     monkeypatch.setattr(robot.arm, "health", lambda: {"temperature_c": {"shoulder_lift": next(heat)}}, raising=False)
     monkeypatch.setattr(far_cal.time, "sleep", waited.append)
     monkeypatch.setattr(robot, "rest", lambda: folded.append(1))
