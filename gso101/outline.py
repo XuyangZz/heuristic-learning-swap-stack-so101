@@ -503,8 +503,8 @@ HAND_PX, HAND_FAR_PX, HAND_TURN = 75.0, 16, 1.5            # how much of the han
 
 
 def hand_off(shape: ArmShape, image, joints_deg, grip_deg: float, table: Table) -> dict:
-    """The outline of the hand is drawn where the joints put it and moved until it lies on the edges in the picture. Returns {"at_mm": (distance from the pan axis, bearing deg) by the joints,
-    "off_mm": (farther out, farther left) it really is, "match": share of the outline then on an edge}.
+    """The outline of the hand is drawn where the joints put it and moved until it lies on the edges in the picture. Returns where the fingertip is by the joints ("joints_mm", "high_mm" above the
+    desk) and in the picture ("px"), and "match": share of the outline then on an edge. far_cal.short compares the two.
 
     The joints do not show that links are a little shorter than the model's or that parts give. Near the arm, hand upright, the zeros of the joints make up for that; a hand leaning far out was
     5 to 9 mm short of where they said (real arm, 31 December 2026). Only the camera can tell: a cube that is carried from place to place is taken and put down equally short."""
@@ -518,8 +518,7 @@ def hand_off(shape: ArmShape, image, joints_deg, grip_deg: float, table: Table) 
     keep = shape.moves[part, 4] & (np.linalg.norm(p - at, axis=1) < HAND_PX) & (p > 20).all(1) & (p < np.array(size) - 20).all(1)
     shape.pose(np.r_[np.asarray(joints_deg, float) + table.zero, grip_deg])                     # in the arm's own coordinates; above, the base joint counts as having no zero error
     tip = hand.xpos * 1000 + hand.xmat.reshape(3, 3) @ np.array(TIP)
-    out = (tip[:2] - [PAN_AXIS_X, 0.0]) / np.hypot(tip[0] - PAN_AXIS_X, tip[1])
-    found = {"at_mm": (round(float(np.hypot(tip[0] - PAN_AXIS_X, tip[1])), 1), round(float(np.degrees(np.arctan2(*out[::-1]))), 1)), "off_mm": (0.0, 0.0), "match": 0.0}
+    found = {"joints_mm": np.round(tip[:2], 2).tolist(), "high_mm": round(float(tip[2] - np.dot(table.surface, [1.0, *tip[:2]])), 2), "px": np.round(at, 2).tolist(), "match": 0.0}
     if keep.sum() < 40:
         return found
     match, middle, reach = _matcher(image, p[keep], n[keep]), p[keep].mean(0), range(-HAND_FAR_PX, HAND_FAR_PX + 1, 2)
@@ -533,8 +532,7 @@ def hand_off(shape: ArmShape, image, joints_deg, grip_deg: float, table: Table) 
             best = new
     turn = np.radians(best[2])
     there = middle + best[:2] + np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]]) @ (at - middle)
-    off = table.camera.to_robot(table.camera.to_table([there], tip[2] - np.dot(table.surface, [1.0, *tip[:2]]))[0]) - tip[:2]
-    return {**found, "off_mm": (round(float(off @ out), 1), round(float(off @ [-out[1], out[0]]), 1)), "match": round(fine(best), 2)}
+    return {**found, "px": np.round(there, 2).tolist(), "match": round(fine(best), 2)}
 
 
 # ---- is a calibration still right? ----

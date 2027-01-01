@@ -208,17 +208,19 @@ def far(rig, task_name, anyway=False, hand=False):
                 far_cal.collect_places(robot, name, spec, out=places)
         finally:
             raw.write_text(json.dumps({"hands": hands, "touches": touches, "places": places}, indent=1))
-        result = table.report["far"] if hand else far_cal.apply(table, limits, touches, places)
-        result["hand"] = short
         if hand:
             robot.rest()
+            result = {**table.report["far"], "hand": short}
+            table.report["far"] = result
+        else:
+            result = far_cal.apply(table, limits, touches, places, hands, rig["workspace"]["radius_mm"][1])
     except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
         try:
             far_cal.put_away(robot)
         except (SkillError, SafetyError, Unreachable, MotionFault) as again:
             print(f"THE ARM IS STILL STRETCHED OUT ({again}). Do not leave it like that, the shoulder overheats: run  python -m gso101.service rest  or hold it and switch off the power")
         raise SystemExit(f"stopped: {exc}. The calibration is unchanged") from exc
-    print(json.dumps(short if hand else result, ensure_ascii=False))
+    print(json.dumps(result["hand"] if hand else result, ensure_ascii=False))
     before, after = result["before_mm"][0], result["after_mm"][0]
     if not hand and (after if result["corrected"] else before) > GOOD_MM:
         raise SystemExit(f"error too large, the calibration is unchanged. Look at the raw data: {raw.name}")

@@ -347,7 +347,8 @@ def _upright_outline(cam, pose, solids, foot) -> list[np.ndarray]:
     return out
 
 
-NEAR_GUESS = np.array([8.0, 8.0])           # roughly how far in mm the post can be from where the photo says
+NEAR_GUESS, LEAN = np.array([8.0, 8.0]), 2.0         # roughly how far it can be from where the photo says (mm), and how many degrees the hand may lean that the joints do not show: on the real arm some 2 to the side
+PLAIN = 0.6                                          # matched this well without such a lean, it is not looked for (stack.SURE trusts it then): it makes the place a little less certain
 
 
 def standing_seen(cam: WristCam, image, solids, cover, pose, guess, desk: float):
@@ -356,12 +357,25 @@ def standing_seen(cam: WristCam, image, solids, cover, pose, guess, desk: float)
     solids: see Parts.solids. cover is the outline of the held ring in this picture (edges it hides do not count), None when the hand is empty. guess is the rough position from the overhead photo.
     pose is (rotation matrix, origin) of the gripper frame; any tilt is fine but the hand must be still for the picture. On the real arm it agrees with the overhead photo to within 1 mm (2026-12-27).
     """
+    spot, match = _standing(cam, image, solids, cover, pose, guess, desk)
+    if match >= PLAIN:
+        return spot, match
+    other = _standing(cam, image, solids, cover, pose, guess, desk, (LEAN, LEAN))
+    return other if other[1] > match + 0.05 else (spot, match)
+
+
+def _standing(cam, image, solids, cover, pose, guess, desk, lean=()):
     h, w = image.shape[:2]
     a = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[..., 1], (5, 5), 0).astype(np.float32)
-    guess, zero, best = np.asarray(guess, float)[:2], np.zeros(2), None
-    outline = lambda v: _upright_outline(cam, pose, solids, np.array([guess[0] + v[0], guess[1] + v[1], desk]))
+    guess, loose, best = np.asarray(guess, float)[:2], np.r_[NEAR_GUESS, lean], None
+    (turn, at), foot = pose, np.array([*guess, desk])
+
+    def outline(v):
+        tilt = cv2.Rodrigues(np.radians([v[2], v[3], 0.0]))[0] if lean else np.eye(3)
+        return _upright_outline(cam, (tilt @ turn, foot + tilt @ (at - foot)), solids, foot + [v[0], v[1], 0.0])
+
     for start in ((0, 0), (7, 0), (-7, 0), (0, 7), (0, -7)):
-        v = np.array(start, float)
+        v = np.array([*start, *np.zeros(len(lean))])
         for reach, soft in ((26, 6.0), (13, 3.0), (6, 1.5)):
             hulls, found, asked = outline(v), [], 0
             for i, hull in enumerate(hulls):
@@ -380,12 +394,12 @@ def standing_seen(cam: WristCam, image, solids, cover, pose, guess, desk: float)
 
             if sum(map(len, found)) < 14:
                 break
-            v = _fit(error, v, zero, NEAR_GUESS, soft)
+            v = _fit(error, v, np.zeros(len(loose)), loose, soft)
         else:
             seen = error(v)
             match = float(np.count_nonzero(np.abs(seen) < 2.5)) / max(asked, 24)
             if best is None or match > best[1] + 0.05:
-                best = (guess + v, min(match, 1.0))
+                best = (guess + v[:2], min(match, 1.0))
             if match > 0.8:
                 break
     return best or (guess, 0.0)

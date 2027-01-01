@@ -160,37 +160,46 @@ def collect_hands(robot: Robot, keep_away=None, say=print, plan=HANDS) -> list[d
                 continue
             one = {**hand_off(shape, *view, robot.table), "lean": float(lean), "joints_deg": np.round(view[1], 3).tolist()}
             out.append(one)
-            say(f"  hand at {radius} mm / {one['at_mm'][1]:+.0f} deg: really {abs(one['off_mm'][0]):.0f} mm {'farther' if one['off_mm'][0] > 0 else 'nearer'}"
-                + ("" if one["match"] > SEEN else " (not seen clearly, does not count)"))
+            (_, turned), (far, _) = short(robot.cam, one)
+            say(f"  hand at {radius} mm / {turned:+.0f} deg: really {abs(far):.0f} mm {'nearer' if far > 0 else 'farther'}" + ("" if one["match"] > SEEN else " (not seen clearly, does not count)"))
     finally:
         shape.close()
     robot.ready()
     return out
 
 
-def fit_hands(hands: list[dict], upright: float = 280.0) -> tuple[list[list[float]], np.ndarray]:
+def short(camera, hand: dict) -> tuple[np.ndarray, np.ndarray]:
+    """One record of collect_hands: ((distance from the pan axis mm, bearing deg) by the joints, (mm the hand is short of that, mm it is off to the right of it)), the photo as corrected so far."""
+    joints, photo = np.array(hand["joints_mm"]), camera.to_robot(camera.to_table([hand["px"]], hand["high_mm"])[0], reaching=False)
+    far, bearing = np.hypot(joints[0] - PAN_AXIS_X, joints[1]), np.arctan2(joints[1], joints[0] - PAN_AXIS_X)
+    c, s = np.cos(bearing), np.sin(bearing)
+    return np.array([far, np.degrees(bearing)]), np.array([[c, s], [-s, c]]) @ (joints - photo)
+
+
+def fit_hands(camera, hands: list[dict], upright: float = 280.0) -> tuple[list[list[float]], np.ndarray]:
     """(table.TableCamera.reach, what is left of each picture that counts, mm). Beyond upright, where the leaning hand takes over, a straight line over the distance; before, nothing."""
     seen = [h for h in hands if h["match"] > SEEN]
     if len(seen) < FEWEST:
         raise SkillError("unclear", f"the leaning hand was seen clearly in only {len(seen)} of {len(hands)} pictures, {FEWEST} are needed: is the green mat under all of the reach, and is it bright enough?")
-    r, off = np.array([h["at_mm"][0] for h in seen]), np.array([h["off_mm"] for h in seen], float)
+    at, off = (np.array(v) for v in zip(*(short(camera, h) for h in seen)))
+    r = at[:, 0]
     a, weight = np.c_[np.ones(len(r)), (r - 350.0) / 50.0], np.ones(len(r))
     for _ in range(20):                                         # a picture that disagrees with the rest hardly counts
         s = np.sqrt(weight)[:, None]
         x = np.linalg.lstsq(np.vstack([a * s, np.diag([1 / 20.0, 1 / 2.0])]), np.vstack([off * s, np.zeros((2, 2))]), rcond=None)[0]        # the line may slope a few mm per 50 mm, no more
         left = np.hypot(*(off - a @ x).T)
         weight = 1 / (1 + (left / 2.0)**2)
-    line = lambda r: -np.array([1.0, (r - 350.0) / 50.0]) @ x
+    line = lambda r: np.array([1.0, (r - 350.0) / 50.0]) @ x
     ends = np.array([upright + max(TAKES_OVER, -2.0 * line(upright)[0]), 430.0])            # should the hand be too far out instead, more slowly, or two places in the photo would become one
-    short = np.array([line(r) for r in ends])
-    if np.abs(short).max() > STRANGE:
-        raise SkillError("odd", f"the hand would be up to {np.abs(short).max():.0f} mm from where the joints put it. Something else is wrong: did the camera or the base get bumped? Calibrate near the arm first, then this again")
-    return [[float(upright), 0.0, 0.0], *([float(e), *np.round(v, 2).tolist()] for e, v in zip(ends, short))], left
+    more = np.array([line(r) for r in ends])
+    if np.abs(more).max() > STRANGE:
+        raise SkillError("odd", f"the hand would be up to {np.abs(more).max():.0f} mm from where the joints put it. Something else is wrong: did the camera or the base get bumped? Calibrate near the arm first, then this again")
+    return [[float(upright), 0.0, 0.0], *([float(e), *np.round(v, 2).tolist()] for e, v in zip(ends, more))], left
 
 
 def use_hands(table, hands: list[dict], upright: float = 280.0) -> dict:
     """Put what the camera saw of the hand into the table. Returns what to say about it."""
-    reach, left = fit_hands(hands, upright)
+    reach, left = fit_hands(table.camera, hands, upright)
     table.camera.reach = np.array(reach)
     return {"pictures": len(left), "short_mm": [round(float(v), 1) for v in table.camera.reach[1:, 1]], "left_mm": [round(float(left.mean()), 1), round(float(left.max()), 1)]}
 
@@ -345,15 +354,22 @@ def fit_places(places, limits_deg, zero_deg, surface: Surface, camera) -> dict:
             "biggest_mm": round(float(np.hypot(*(smooth(grid) @ warp).T).max()), 1)}
 
 
-def apply(table, limits_deg, touches, places) -> dict:
-    """Put what was measured into the table and say how good it is. The correction is used only if it clearly helps: if the near calibration already carries on
-    well to far out, it stays as it is."""
-    height, left = fit_height(touches)
-    found = fit_places(places, limits_deg, table.zero, Surface(table.surface, height), table.camera)
-    if found["biggest_mm"] > WORST:
-        raise SkillError("odd", f"the photo and the arm would differ by up to {found['biggest_mm']:.0f} mm. Something else is wrong: did the camera, the base or the cube get bumped? "
-                                "Run calibrate.py arm first, then this again")
-    warp, helps = found.pop("warp"), found["after_mm"][0] < HELPS * found["before_mm"][0]
-    table.far_surface, table.camera.warp = height, warp if helps else None
-    table.report["far"] = {**found, "corrected": bool(helps), "height_mm": height, "touch_left_mm": [round(float(np.abs(left).mean()), 1), round(float(np.abs(left).max()), 1)]}
+def apply(table, limits_deg, touches, places, hands=(), upright: float = 280.0) -> dict:
+    """Put what was measured into the table and say how good it is. The correction of the photo is used only if it clearly helps: if the near calibration already carries on
+    well to far out, it stays as it is. What is then still missing between photo and hand is how short the hand is; that again counts a little in how the cube travelled, so twice."""
+    (height, left), said = fit_height(touches), None
+    table.camera.warp = table.camera.reach = None
+    for _ in range(2 if hands else 1):
+        table.camera.warp = None
+        found = fit_places(places, limits_deg, table.zero, Surface(table.surface, height), table.camera)
+        if found["biggest_mm"] > WORST:
+            raise SkillError("odd", f"the photo and the arm would differ by up to {found['biggest_mm']:.0f} mm. Something else is wrong: did the camera, the base or the cube get bumped? "
+                                    "Run calibrate.py arm first, then this again")
+        warp, helps = found.pop("warp"), found["after_mm"][0] < HELPS * found["before_mm"][0]
+        table.camera.warp = warp if helps else None
+        if hands:
+            said = use_hands(table, hands, upright)
+    table.far_surface = height
+    table.report["far"] = {**found, "corrected": bool(helps), "height_mm": height, "touch_left_mm": [round(float(np.abs(left).mean()), 1), round(float(np.abs(left).max()), 1)],
+                           **({"hand": said} if said else {})}
     return table.report["far"]

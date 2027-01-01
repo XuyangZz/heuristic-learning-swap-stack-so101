@@ -78,22 +78,34 @@ def test_the_real_hand_is_seen_to_be_short():
         image[y:y + 230, x:x + 260] = cut
         hands.append(outline.hand_off(shape, image, row["joints_deg"], row["grip_deg"], table))
     shape.close()
-    out = np.array([h["off_mm"][0] for h in hands])
-    assert min(h["match"] for h in hands) > far_cal.SEEN and np.abs(out - [-7.2, -5.8, -6.0, -6.7, -8.1, -8.0, -10.9, -8.8]).max() < 1.0, hands
-    reach, left = far_cal.fit_hands(hands)
+    short = np.array([far_cal.short(table.camera, h)[1][0] for h in hands])
+    assert min(h["match"] for h in hands) > far_cal.SEEN and np.abs(short - [7.2, 5.8, 6.0, 6.7, 8.1, 8.0, 10.9, 8.8]).max() < 1.0, (short, hands)
+    reach, left = far_cal.fit_hands(table.camera, hands)
     assert 5.0 < reach[1][1] < 8.0 and 8.0 < reach[2][1] < 11.5 and left.mean() < 1.5, (reach, left)
 
 
+class Plain:
+    """A camera whose pixels are mm in the arm's coordinates."""
+    to_table, to_robot = staticmethod(lambda px, high: np.array(px, float)), staticmethod(lambda p, reaching: np.asarray(p, float))
+
+
+def _hand(r, b, short, right=0.0, match=0.8) -> dict:
+    u = np.array([np.cos(np.radians(b)), np.sin(np.radians(b))])
+    joints = np.array([PAN_AXIS_X, 0.0]) + r * u
+    return {"joints_mm": joints.tolist(), "high_mm": 30.0, "px": (joints - short * u - right * np.array([-u[1], u[0]])).tolist(), "match": match}
+
+
 def test_one_bad_picture_hardly_counts_and_too_few_are_refused():
-    hands = [{"at_mm": (r, b), "off_mm": (-6.0 - (r - 300) / 40, 1.0), "match": 0.8} for r in (300, 340, 380, 410) for b in (-30, 30)]
-    (_, near, far), _ = far_cal.fit_hands([*hands, {"at_mm": (390, 0), "off_mm": (14.0, -9.0), "match": 0.55}, {"at_mm": (350, 0), "off_mm": (16.0, 16.0), "match": 0.3}])
+    places = [(r, b) for r in (300, 340, 380, 410) for b in (-30, 30)]
+    hands = [_hand(r, b, 6.0 + (r - 300) / 40, -1.0) for r, b in places]
+    (_, near, far), _ = far_cal.fit_hands(Plain, [*hands, _hand(390, 0, -14.0, 9.0, 0.55), _hand(350, 0, -16.0, -16.0, 0.3)])
     assert abs(near[1] - 5.6) < 0.6 and abs(far[1] - 9.25) < 1.0 and abs(near[2] + 1.0) < 0.5
-    beyond, _ = far_cal.fit_hands([{**h, "off_mm": (6.0, 0.0)} for h in hands])                 # should a hand be farther out than it reads: still no two places that become one
+    beyond, _ = far_cal.fit_hands(Plain, [_hand(r, b, -6.0) for r, b in places])                # should a hand be farther out than it reads: still no two places that become one
     assert np.diff(np.array(beyond)[:, 0] + np.array(beyond)[:, 1]).min() > 1.0
     with pytest.raises(SkillError, match="only 5 of 9"):
-        far_cal.fit_hands([*hands[:5], *({**h, "match": 0.3} for h in hands[:4])])
+        far_cal.fit_hands(Plain, [*hands[:5], *({**h, "match": 0.3} for h in hands[:4])])
     with pytest.raises(SkillError, match="bumped"):
-        far_cal.fit_hands([{**h, "off_mm": (-30.0, 0.0)} for h in hands])
+        far_cal.fit_hands(Plain, [_hand(r, b, 30.0) for r, b in places])
 
 
 def test_an_arm_shorter_than_its_model_reaches_what_the_photo_shows(monkeypatch):

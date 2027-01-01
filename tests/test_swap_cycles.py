@@ -76,6 +76,23 @@ def test_drags_the_box_to_a_good_place_with_the_bar_as_a_handle(desk, box, sides
     assert not hand.awkward(hand.look()[1])
 
 
+@pytest.mark.parametrize("once", [True, False])
+def test_for_a_single_swap_it_is_dragged_no_farther_than_that_needs(desk, once):
+    """Trial 3 of 2026-12-31: the box stood a little too far out. It was dragged to where it would also have room to drift, and turned by 37 degrees for that, which a single swap does not need."""
+    world, robot, task = desk((274.6, 66.2, 32.0), "left", [], (1, -1))
+    hand = Keeper(robot, task)
+    view = hand.look()[1]
+    assert "reach" in hand.misplaced(view)
+    done = hand.drag(view, once=once)
+    after = hand.look()[1]
+    assert world.seated_in() == "left" and not hand.misplaced(after)
+    if once:
+        moved = float(np.hypot(*np.subtract(done["to_mm"], view.xy_mm)))
+        assert abs(done["turn_deg"]) < 0.1 and moved < 40 and abs((after.yaw_deg - view.yaw_deg + 90) % 180 - 90) < 12, (done, moved, after.yaw_deg - view.yaw_deg)
+    else:
+        assert abs(done["turn_deg"]) > 20 and not hand.awkward(after), "swapping on and on it still goes where there is most room"
+
+
 @pytest.mark.parametrize("blind", [False, True])
 def test_levels_a_twisted_bar_and_puts_it_in(desk, blind):
     """The bar caught on a slot wall and twisted in the fingers: stand it on the table nearby to level it, regrip and reinsert. Works even if the wrist camera cannot see."""

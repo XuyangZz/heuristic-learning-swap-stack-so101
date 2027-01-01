@@ -232,7 +232,7 @@ class SwapRunner(Runner):
             return "stopped"
         self.stood = view.bar or self.stood
         try:
-            done = self.hand.drag(view)
+            done = self.hand.drag(view, once=True)
         except (SkillError, SafetyError, Unreachable) as exc:
             self.missed += 1
             self._record("drag", picture, {"why": bad, "ok": False, "result": str(exc)})
