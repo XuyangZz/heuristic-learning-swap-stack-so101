@@ -30,6 +30,7 @@ ABOVE_DEG, READY_DEG = 0.6, 1.5             # this close after travelling counts
                                             # and photos need even less precision
 SHOULDER_MM, STRAIGHT_MM, HAND_MM = (30.4, 116.6), 251.0, 159.0        # shoulder axis in front of the pan axis and above the base; upper arm and forearm in line; wrist to fingertips
 PAD_MM = 7.0                                # half the width of a finger pad
+ROUND_END = (0.0, 1.0), (0.7, 1.7), (2.0, 2.7), (3.0, 3.4), (4.0, 4.0), (6.0, 4.7), (8.0, 5.2), (11.0, 5.7)      # the inner face of a finger is round at the end: (mm up from the tip, half its width there)
 PAST_MM = 6.0                               # leaning, a finger touches only with its lowest 11 mm, and its very tip is round: what goes over the middle of a thing is the middle of that, so far up from the tip
 FARTHER_MM, MOVED_MM = 4.0, 4.0             # the leaning hand closed on nothing and the thing has since moved outwards by more than this: it was short, next time it reaches this much farther
 FARTHEST_MM = 12.0                          # but never more than this altogether
@@ -58,6 +59,12 @@ OVER_MM, BESIDE_MM = 12.0, 12.0             # unfolding straight towards the wor
 SIDE_ON_MM = 175.0                          # unfolding towards something far out, the hand comes up this far from the axis, on that side
 TURN_FROM = (0.0, 0.15, 0.3, 0.45, 0.6, 0.75)        # how much of the unfolding is done before the turn may start: the first that keeps clear
 NOOK = (79.0, 117.0)                        # wrist camera nearer the base axis than the first and lower than the second hits the arm's own base. It hit at 74 and 112 on the real arm; 5 mm spare
+
+
+def lip(lean: float) -> float:
+    """How much lower than its tip the lower edge of a finger reaches that leans this much, mm: 0.5 at 30 degrees, 1.5 at 60."""
+    a = np.radians(lean)
+    return float(max(half * np.sin(a) - up * np.cos(a) for up, half in ROUND_END)) if lean else 0.0
 
 
 def far_contact(command, actual) -> int | None:
@@ -690,7 +697,8 @@ class Robot:
         for lean, share in sorted(((v, k) for v in leans for k in ((1.0, 0.5, 0.0) if v else (1.0,))), key=lambda c: (-c[1], abs(c[0] - prefer), c[0])):       # at the very end of the reach less far out has to do
             # leaning, the finger pads slant across the thing and their lower edge is lower than their middle: take it a little higher, or they hold it by its near bottom
             # edge, where it swings when lifted, and scrape along the table
-            low = max(tip, min(_height(spec["shape"]) / 2, 4.0 + PAD_MM * np.sin(np.radians(lean)))) if lean else tip
+            half, higher = _height(spec["shape"]) / 2, 4.0 + PAD_MM * np.sin(np.radians(lean))
+            low = tip if not lean else max(tip, higher if higher < half else min(half, 4.0 + lip(lean)))          # a flat thing: as low as the lower edge allows, there is little to hold it by
             found = self._posture(xy + share * past(lean) * out + short(lean), low, open_local, yaws, lean, width + 2 * side, round_, _height(spec["shape"]), around=True)
             if found and onto is not None and len(leans) > 1:        # it must be able to go on from there
                 if not self.env.allows_target(*onto):

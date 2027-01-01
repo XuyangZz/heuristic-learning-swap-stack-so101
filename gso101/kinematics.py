@@ -106,18 +106,18 @@ class Kinematics:
         return float(b[0] - a[0] - 3.0)
 
     def solve(self, xyz_mm, local_mm, jaw_yaw_deg: float, seed_deg=None, max_tilt_deg: float = 0.0,
-              lean_deg: float = 0.0, near: bool = False) -> np.ndarray:
+              lean_deg: float = 0.0, near: bool = False, toward_deg: float | None = None) -> np.ndarray:
         """Joint angles that bring the point local_mm of the gripper to xyz_mm with closing direction jaw_yaw_deg (180 deg
         equivalent).
 
-        lean_deg tilts the fingertips outwards, 0 is vertical. Exact solutions first; if unreachable, the one with the
+        lean_deg tilts the fingertips outwards, 0 is vertical; towards toward_deg, by default straight towards the point. Exact solutions first; if unreachable, the one with the
         least tilt within max_tilt_deg; otherwise an error, never an approximation. near=True searches only around seed,
         for continuous paths.
         """
         xyz, local = np.asarray(xyz_mm, float), np.asarray(local_mm, float)
         yaw = np.radians(jaw_yaw_deg)
         want = np.array([np.cos(yaw), np.sin(yaw)])
-        bearing = np.arctan2(xyz[1], xyz[0] - PAN_AXIS_X)
+        bearing = np.arctan2(xyz[1], xyz[0] - PAN_AXIS_X) if toward_deg is None else np.radians(toward_deg)
         lean = np.radians(lean_deg)
         axis = np.array([-np.sin(lean) * np.cos(bearing), -np.sin(lean) * np.sin(bearing), np.cos(lean)])
         lo, hi = self.limits[:, 0], self.limits[:, 1]

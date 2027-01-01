@@ -57,6 +57,11 @@ def _block(l, w, h, eye):
     return out
 
 
+WIDE = ((34, 14.0), (20, 8.0), (11, 4.0), (6, 2.0), (4, 1.5))               # looking for the whole box from a hand that leans far out, where it may be a centimetre from where photo and joints put it
+LOOSER = np.r_[np.radians([6.0, 6.0, 6.0]), 14.0, 14.0, 14.0]
+DARKER = 7.0                    # an empty slot is at least this much darker inside than one with the bar in it
+
+
 class SlotEye:
     def __init__(self, cam: WristCam, geo: Slots, desk: WristCam | None = None):
         """cam is the calibration for looking at things in the hand, desk for things on the table: in the air the hand is a degree or two crooked, which the joint readings do not show; it does not matter for the nearby bar but is a few mm on the box on the table. Without desk, cam serves for both."""
@@ -217,6 +222,38 @@ class SlotEye:
         turn = r @ first[0].T
         self.fix = turn @ self.fix[0], turn @ self.fix[1] + t - turn @ first[1]
         return r, t, float(np.clip(x, -self.geo.end_gap, self.geo.end_gap)), bar
+
+    def full_slot(self, lab, r_hand, p_hand, centre, yaw: float, y_slot: float) -> float | None:
+        """With the open hand over the box, leaning and turned anyhow: in which slot does the bar stand? Returns y_slot or -y_slot (box coordinates, yaw as in above), None if it cannot tell.
+
+        Far out the overhead camera often cannot tell, both slots look white. From the hand an empty one is dark inside: 14 to 22 darker than the bar in the other (lightness 0 to 100), in ten pictures from
+        the real arm (2027-01-01)."""
+        before, self.fix = self.fix, (np.eye(3), np.zeros(3))
+        try:
+            r, t = self.box(r_hand, p_hand, centre, yaw)
+            r, t, match = self.fit(lab, _block(*self.geo.box, -r.T @ t), r, t, [], WIDE, LOOSER)
+        finally:
+            self.fix = before
+        if match < 0.6:
+            return None
+        light = (lab[..., 0] / 2.55).astype(np.float32)
+
+        def bright(y: float, wide: float) -> float | None:
+            """Lightness of a strip of the top face along the slots, None if less than half of it is in the picture."""
+            a, b = np.meshgrid(np.linspace(-0.45, 0.45, 30) * self.geo.slot[0], np.linspace(-0.35, 0.35, 9) * wide)
+            u = self.pixels(np.c_[a.ravel(), y + b.ravel(), np.zeros(a.size)] @ r.T + t)
+            ok = (u > 4).all(1) & (u[:, 0] < lab.shape[1] - 5) & (u[:, 1] < lab.shape[0] - 5)
+            return float(np.median(cv2.remap(light, *u[ok].astype(np.float32).T[:, None], cv2.INTER_LINEAR))) if ok.mean() > 0.5 else None
+
+        one, other, edge = bright(y_slot, self.geo.slot[1]), bright(-y_slot, self.geo.slot[1]), abs(y_slot) + self.geo.slot[1] / 2             # where the outer wall begins
+        outer = self.geo.box[1] / 2 - edge
+        beside = [v - less for v, less in ((bright(0.0, self.geo.wall), DARKER), (bright(edge + outer / 2, outer), 2 * DARKER), (bright(-edge - outer / 2, outer), 2 * DARKER)) if v is not None]
+        if one is not None and other is not None:
+            return None if abs(one - other) < DARKER else y_slot if one > other else -y_slot
+        if not beside or one is None and other is None:
+            return None
+        y, seen = (y_slot, one) if one is not None else (-y_slot, other)          # only one of them shows: is it as light as a wall? (The outer ones are lighter than a bar.)
+        return y if seen > beside[0] else -y
 
     def above(self, lab, r_hand, p_hand, centre, yaw: float, y_slot: float):
         """With the open hand above the box, before going down: where the box really is, as seen from the hand. The overhead photo can be several mm off against the hand, and only the

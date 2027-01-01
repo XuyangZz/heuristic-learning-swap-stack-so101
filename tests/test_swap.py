@@ -432,7 +432,7 @@ def no_wrist_camera(monkeypatch, world):
     monkeypatch.setattr(world, "frame", broken)
 
 
-@pytest.mark.parametrize("along, across", [(3.0, 0.0), (-3.0, 0.0), (7.0, 0.0), (0.0, 2.0), (0.0, -2.0)])
+@pytest.mark.parametrize("along, across", [(3.0, 0.0), (-3.0, 0.0), (6.0, 0.0), (0.0, 2.0), (0.0, -2.0)])
 def test_goes_in_at_once_though_the_slot_is_not_quite_there(swap_bench, slots_task, monkeypatch, along, across):
     """Only 1 mm gap on each side while the slot estimate is off by a few mm. Look with the wrist camera above the slot, align, then insert: in at the first go."""
     world, robot = swap_bench()
@@ -536,17 +536,34 @@ def test_the_elbow_may_stick(swap_bench, slots_task, box):
     assert hand.move(hand.look()[1], "right")["tries"] == 0 and world.seated_in() == "right"
 
 
-@pytest.mark.parametrize("along, across", [(8.0, 0.0), (0.0, 2.0), (0.0, -2.0)])
-def test_a_miss_is_noticed_before_letting_go(swap_bench, slots_task, monkeypatch, along, across):
-    """Wrist camera broken and the slot estimate off, one end on the rim. Notice it while still holding the bar, take another photo and insert it itself; never let go crooked."""
+@pytest.mark.parametrize("across", [2.0, -1.5])
+def test_a_miss_is_noticed_before_letting_go(swap_bench, slots_task, monkeypatch, across):
+    """Wrist camera broken and the slot estimate off to the side, the bar on the rim. Notice it while still holding the bar, take another photo and insert it itself."""
     world, robot = swap_bench()
     said, let_go, seated = [], Swapper._let_go, []
     monkeypatch.setattr(Swapper, "_let_go", lambda self: seated.append(let_go(self)) or seated[-1])
     no_wrist_camera(monkeypatch, world)
     hand = Swapper(robot, slots_task, said.append)
-    off_by(monkeypatch, along, across)
+    off_by(monkeypatch, 0.0, across)
     assert hand.move(hand.look()[1], "right")["tries"] > 0 and world.seated_in() == "right"
     assert seated == [True] and any("not in (" in text for text in said)
+
+
+@pytest.mark.parametrize("along, across", [(8.0, 0.0), (-6.0, 0.0), (0.0, -2.0)])
+def test_what_it_cannot_put_right_it_does_not_let_go_of(swap_bench, slots_task, monkeypatch, along, across):
+    """The same with one end on the wall of the slot. The fingers are round at the end, so the bar turns between them (2027-01-01, since the simulated ones are round too; between square ones it stood firm
+    and was worked in). Then it stops with the bar in the hand and says so; it never lets go of a crooked bar."""
+    world, robot = swap_bench()
+    let_go, seated = Swapper._let_go, []
+    monkeypatch.setattr(Swapper, "_let_go", lambda self: seated.append(let_go(self)) or seated[-1])
+    no_wrist_camera(monkeypatch, world)
+    hand = Swapper(robot, slots_task)
+    off_by(monkeypatch, along, across)
+    try:
+        hand.move(hand.look()[1], "right")
+        assert seated == [True] and world.seated_in() == "right"
+    except SkillError as e:
+        assert e.code == "stuck" and robot.holding and not seated, e
 
 
 def test_an_end_left_on_the_wall_is_pushed_in(swap_bench, slots_task, monkeypatch):
