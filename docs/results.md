@@ -92,7 +92,7 @@ little and, from `47f24f2` on, joints as sticky as recorded on our arm.
 | **this version**, `68b4420` (later commits only change documents) | the thirty layouts in the README, plain | 10 of 10 | 10 of 10 | 10 of 10 |
 | | the same, harder | 10 of 10 | 10 of 10 | 10 of 10 |
 | | an arm that falls short far out as ours does, sixteen layouts anywhere in reach (`python -m sim.anywhere slot_swap --runs 16 --arm real`) | | 16 of 16 | 16 of 16 |
-| | the same, calibrated without looking where the hand is (`--arm real-unseen`) | | **15 of 16** | **10 of 16** |
+| | the same, calibrated without looking where the hand is (`--arm real-unseen`) | | **15 of 16** | **13 of 16** |
 | | that arm, the box exactly as in the rehearsal at 41 cm, six times; calibrated without and with looking | | **0 of 6**, then 6 of 6 | |
 | `aca96ee` | the same thirty, drawn for it; plain, then harder | 10 and 10 of 10 | 10 and 10 of 10 | 10 and 10 of 10 |
 | | the wrist camera drops out at random | | 20 of 20 | 20 of 20 |
