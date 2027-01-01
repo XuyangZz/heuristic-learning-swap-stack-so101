@@ -10,8 +10,9 @@ near the arm is a centimetre out there (2026-12-30: 12 mm on the left of the aut
 
 The first is needed because the third cannot show it: a hand that is 8 mm short takes the cube 8 mm short and puts it down 8 mm short, and the photo agrees. Taking hold of something by
 its edge is where it shows (2026-12-31, real arm: the fingers came down on the empty slot instead of the bar, then caught the box by its corner and pushed it away).
-Where it came from: the arm had calibrated the overhead camera with its own hand near the base, and there it moves 99 mm where its joints say 96. So the photo puts everything some 2 % too near.
-Near the base the hand is off alike and nothing shows; leaning far out its joints are right, and it stopped 6 to 9 mm short of what it was sent to, 2.1 % of the distance.
+Where it came from: mostly the scale of the photo. The arm had calibrated the overhead camera with its own hand near the base, and there it moves 99 mm where its joints say 96. So on the right the
+photo puts things some 2 % too near. Near the base the hand is off alike and nothing shows; leaning far out its joints are right, and it stopped 6 to 9 mm short of what it was sent to. On the left
+it was much less (about 3 mm at 35 cm), and why is not known yet. So both sides are looked at, and each is made up for by itself.
 
 How a placement is measured: closing pushes the cube against the fixed finger, so along the closing direction the joints
 say exactly where the cube is. Across it the cube stays in the hand where it was taken, and the photo from before says
