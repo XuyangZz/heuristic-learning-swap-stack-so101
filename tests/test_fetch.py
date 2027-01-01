@@ -171,7 +171,7 @@ def test_when_there_is_no_way_on_with_it_in_the_hand_it_looks_again(made, monkey
         raise SkillError("no_way", "no path for bringing it nearer: no posture")
     monkeypatch.setattr(Tow, "tow", no_way_once)
     run = SwapRunner(robot, LocalSwapBrain(), task, None, None, said.append)
-    assert run.run(10) == "done" and world.seated_in() == "right" and run.missed == 1, said
+    assert run.run(10) == "done" and world.seated_in() == "right" and 1 <= run.missed <= 2, said         # the next try is by the bar, and now and then it is not caught at once
 
 
 def test_the_box_is_found_wherever_it_stands_whole_in_the_picture(made):

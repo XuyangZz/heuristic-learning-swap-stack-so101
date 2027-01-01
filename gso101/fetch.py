@@ -318,8 +318,9 @@ VERY_FAR, ENOUGH = 370.0, 50.0  # the push moves the box a cm or two farther out
 HAUL_FROM, HAUL_TO, HAUL_NEAR = 355.0, 300.0, 35.0      # mm: beyond INWARDS the box itself is taken, not the bar: that does not depend on how high the hand really is, nor on which slot the bar is in. On the
                                 # real arm (2027-01-01) the fingers closed above the bar five times in a row, and then the box was held at the first go. From beyond HAUL_FROM it is first carried in to
                                 # HAUL_TO, or HAUL_NEAR short of that: looking on for a posture that gets it all the way took 5 s, with the arm standing still
-SLIPS = (-67.0, -57.0), (37.0, 47.0)    # degrees from the plane of the arm, positive with the outer end to the left. Turned like this the fixed finger gets the outer corner of the box and the moving one, which pushes outwards, the
-                                # inner: the box slides off the tip of the fixed finger every other time. Take the bar then. At all other angles it was held (2027-01-01, simulation, 300 tries)
+SLIPS = (-67.0, -57.0, HAUL_FROM), (37.0, 47.0, INWARDS)        # from, to (degrees from the plane of the arm, positive with the outer end to the left), farther out than this (mm). Turned like this the fixed
+                                # finger gets the outer corner of the box and the moving one, which pushes outwards, the inner: the box slides off the tip of the fixed finger every other time. Take the bar
+                                # then. At all other angles the box was held (2027-01-01, simulation, 400 tries); nearer, where the hand leans less, also at the first ones, better than by the bar
 HAUL_LOW = 2.5                  # mm: the fingers stay this far from the desk, and a little more the more they lean. As low as that, because the hand may really be 5 to 8 mm higher than it reads: taken 4 mm
                                 # higher, a light box was held by its top 7 mm only, and fell over when it was let go (1 of 80 layouts, simulation)
 HOLD_LOW = 16.0, 11.0           # mm: held around this height; the second at the end of the reach. Leaning, a finger runs across the side of the box like a slanting band, its tip farthest out: aimed 5 mm
@@ -376,7 +377,7 @@ class BoxFetch(Tow):
             side = other(side)
         bar = box + leftward(view.yaw_deg) * geo.y(side)
         (r, b), turn, nudge = polar(bar), abs(turned(box, view.yaw_deg)), False
-        if polar(box)[0] > INWARDS and not any(a < self._lies(view) < b for a, b in SLIPS) and not self.slipped:
+        if polar(box)[0] > INWARDS and not any(a < self._lies(view) < b and polar(box)[0] > far for a, b, far in SLIPS) and not self.slipped:
             try:
                 return self.haul(view)
             except SkillError as exc:

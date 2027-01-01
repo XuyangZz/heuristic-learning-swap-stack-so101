@@ -160,15 +160,17 @@ HANDS = pytest.mark.parametrize("high, tall", [(5.0, 28.0), (0.0, 30.0), (-3.0, 
 
 
 def _bring(world, hand, tries: int) -> dict:
-    """Up to so many tries, a new photo before each, like the run does it. Afterwards the box must be nearer, with the bar still in its slot."""
-    before, done = np.hypot(world.box[0] - PAN_AXIS_X, world.box[1]), None
+    """Up to so many goes, a new photo before each, like the run does it, until the box is clearly nearer; the bar must still be in its slot. What the last go came to."""
+    away = lambda: float(np.hypot(world.box[0] - PAN_AXIS_X, world.box[1]))
+    before, done = away(), None
     for _ in range(tries):
         try:
             done = hand.fetch.bring(hand.look()[1])
-            break
         except SkillError as exc:
             assert exc.code == "missed", exc
-    assert done and np.hypot(world.box[0] - PAN_AXIS_X, world.box[1]) < before - 40 and world.seated_in() == "right"
+        if away() < before - 40:
+            break
+    assert done and away() < before - 40 and world.seated_in() == "right", (done, before, away())
     return done
 
 
@@ -185,8 +187,7 @@ def test_far_out_the_box_itself_is_taken(high, tall):
 
 @HANDS
 def test_the_fingers_come_down_as_far_as_the_box(high, tall):
-    """Where the box would slip out, the bar is taken. The fingers are sent lower than the top of the box; and if they close on nothing or on the side of the box they go lower or higher the next time.
-    (The simulated fingers are 1.4 mm shorter than the real ones.)"""
+    """Where the box would slip out, the bar is taken. The fingers are sent lower than the top of the box; and if they close on nothing or on the side of the box they go lower or higher the next time."""
     world, hand, said = _box(OTHER_WAY, high, tall)
     try:
         _bring(world, hand, 3 if high > 0 else 2)

@@ -912,7 +912,8 @@ def _too_near(hand, view) -> bool:
         return True
     try:
         for i in range(len(view.on), len(parts.order)):
-            hand.plan(PartsView(view.peg, parts.order[:i], {n: view.rings[n] for n in parts.order[i:]}), parts.order[i])
+            if parts.order[i] in view.rings:                            # one that lies on its side is not among them, and is stood up by itself
+                hand.plan(PartsView(view.peg, parts.order[:i], {n: view.rings[n] for n in parts.order[i:] if n in view.rings}), parts.order[i])
     except SkillError as exc:
         return exc.code == "crowded"
     finally:
