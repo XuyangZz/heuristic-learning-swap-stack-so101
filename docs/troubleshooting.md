@@ -31,7 +31,8 @@ one JSON file per step and the videos.
 | `calibrate.py arm` ends with `error too large` | Keep only the cube on the desk, check the sizes in `cube_plate.yaml`, and run it again. |
 | `self_calibrate.py`: `the outline of the arm does not fit the pictures` | Look at `outline.jpg` in its run folder. The mat must be green and reach under the whole arm, the arm must not be green, and nothing may cover it. Then try again, or go [by hand](calibrate-by-hand.md). |
 | `calibrate_wrist.py`: only N pictures showed the sheet | The sheet must lie straight ahead, where the wrist camera sees it from above. |
-| `calibrate_wrist.py`: `not saved: ...` | The line says which of three things it is: the sheet is not flat, something moved during the run, or the overhead camera and the arm (steps 5 and 6) are off. |
+| `calibrate_wrist.py`: `the overhead camera does not see the sheet well enough` | The whole sheet must lie flat in the overhead picture, without glare, and the folded arm must not cover it. The arm has not moved yet. |
+| `calibrate_wrist.py`: `not saved: ...` | The line says what is wrong: the sheet is not flat, something moved during the run, the overhead camera and the arm (steps 5 and 6) are off, or something stood in the way and the hand could not lean or rise. The pictures are kept. |
 
 ## Running the tasks
 

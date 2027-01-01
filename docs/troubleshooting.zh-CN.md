@@ -30,7 +30,8 @@
 | `calibrate.py arm` 最后显示 `error too large` | 桌上只留方块，核对 `cube_plate.yaml` 的尺寸，重做。 |
 | `self_calibrate.py` 说 `the outline of the arm does not fit the pictures` | 看它的运行文件夹里的 `outline.jpg`。桌垫要是绿色的，整条手臂下面都要铺到；手臂不能是绿色的，也不能被东西挡住。改好再试，或改用[人工标定](calibrate-by-hand.zh-CN.md)。 |
 | `calibrate_wrist.py`：只有 N 张照片看到了纸 | 纸要放在正前方，手悬到上方时腕部相机看得见。 |
-| `calibrate_wrist.py`：`not saved: ...` | 那一行会说是哪一种：纸没压平、中途有东西动过，或者头顶相机和机械臂（第 5、6 步）没标好。 |
+| `calibrate_wrist.py`：`the overhead camera does not see the sheet well enough` | 整张纸要平放在头顶相机的画面里，不能反光，也不能被折叠着的手臂挡住。这时手臂还没动。 |
+| `calibrate_wrist.py`：`not saved: ...` | 那一行会说哪里不对：纸没压平、中途有东西动过、头顶相机和机械臂（第 5、6 步）没标好，或者旁边有东西挡着，手没法倾斜和抬高。照片都留着。 |
 
 ## 运行任务
 

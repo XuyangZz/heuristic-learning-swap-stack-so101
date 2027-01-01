@@ -211,7 +211,9 @@ uv run python tools/self_calibrate.py                 # 终端二，约 5 分钟
 uv run python tools/calibrate_wrist.py   # 几分钟，最多摆 90 个姿势
 ```
 
-**怎样算过：** 最后出现 `saved to config/wrist_camera.json`，并且 `runs/<时间>_wrist_camera/fingers.jpg` 里的橙色形状压在两根手指上。
+**怎样算过：** 最后出现 `saved to config/wrist_camera.json`，并且 `runs/<时间>_wrist_camera/fingers.jpg` 里的橙色形状压在两根手指上。两台相机看到的纸相差不到 5 mm 才会保存；否则会显示 `not saved:` 和原因。
+
+它还会报出手臂往侧面歪了多少、手臂自己的“毫米”有多长，这两件事关节读数看不出来。程序已经算进去了，不用你处理。照片都留着：以后重新标定了手臂，只要两台相机都没动过，加上 `--again runs/<时间>_wrist_camera` 就能用这些照片重算，手臂不动。
 
 ### 8. 运行三个任务
 

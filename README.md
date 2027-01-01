@@ -252,7 +252,11 @@ uv run python tools/calibrate_wrist.py   # a few minutes, up to 90 poses
 ```
 
 **It worked if** it ends with `saved to config/wrist_camera.json`, and in `runs/<time>_wrist_camera/fingers.jpg` the orange shapes lie on
-the two fingers.
+the two fingers. It saves only if both cameras put the sheet in the same place, within 5 mm; if not, it prints `not saved:` and why.
+
+It also prints how far your arm leans sideways and how long its own millimetres are, two things no joint reading shows. Both are allowed for; you
+need not do anything about them. The pictures are kept: if you calibrate the arm again later and neither camera has moved, add
+`--again runs/<time>_wrist_camera` and it solves from them once more, without moving the arm.
 
 ### 8. Run the tasks
 
