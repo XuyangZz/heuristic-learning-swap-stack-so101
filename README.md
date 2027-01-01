@@ -442,9 +442,9 @@ Sonnet 5.6), Google Antigravity part of task 3. A person sets the goals, places 
 ## Known gaps
 
 - **Tasks 1 and 3 have no scored trials yet**, and the ten of task 2 were all near the arm.
-- **Beyond 29 cm the leaning hand ends 6 to 11 mm short of where the joints say.** That is why task 2 failed far out in the rehearsal. The far
+- **Beyond 29 cm the leaning hand ends 6 to 9 mm short of where the joints say.** That is why task 2 failed far out in the rehearsal. The far
   calibration had not noticed: a cube that is picked up short is put down short as well, so photo and hand agreed. Now it first looks with the overhead camera where
-  the hand really is. In simulation, with an arm that falls short like ours, that brings 16 of 16 far layouts of task 2 and 16 of 16 of task 3 (before: 15 and 10).
+  the hand really is. In simulation, with an arm that falls short like ours and the box placed as in the rehearsal, task 2 failed 6 times of 6 before and works 6 times of 6 now.
   Not run on the arm again yet.
 - **The wrist camera calibration (step 7) had failed on the arm and was solved anew.** With the older one, about 7 mm off sideways, the program took a ring
   that was on the post for one beside it, and lifted it off again. On the pictures of that day the new one agrees with the overhead camera
