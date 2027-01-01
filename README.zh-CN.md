@@ -157,7 +157,7 @@ lerobot-setup-motors --robot.type=so101_follower --robot.port=/dev/ttyACM0
 lerobot-calibrate --robot.type=so101_follower --robot.port=/dev/ttyACM0 --robot.id=my_follower
 ```
 
-校准时，除了 `wrist_roll`，每个关节都要转到**两头**：本程序把中点当作零位。最后一条命令会打印标定文件存在哪，第 3 步要填这个路径。（在 LeRobot 0.6.1 上试过。本程序不依赖LeRobot，只核对舵机里的数值和这个文件是否完全一致。）
+校准时，除了 `wrist_roll`，每个关节都要转到**两头**：本程序把中点当作零位。最后一条命令会显示标定文件存在哪，第 3 步要填这个路径。（在 LeRobot 0.6.1 上试过。本程序不依赖 LeRobot，只核对舵机里的数值和这个文件是否完全一致。）
 
 ### 3. 描述你的环境
 
@@ -177,7 +177,7 @@ uv run python tools/preflight.py --servos
 
 ### 4. 量你自己的物体
 
-把**你的**尺寸填进 `config/tasks/cube_plate.yaml`（任务二、三还有 `slot_swap.yaml` 和 `ring_stack.yaml`），再设 `measured: true`。在那之前，真机拒绝运行该任务。任务三要量哪 11 个尺寸，见 [docs/ring_sizes.svg](docs/ring_sizes.svg)。
+把**你的**尺寸填进 `config/tasks/cube_plate.yaml`（任务二、三还有 `slot_swap.yaml` 和 `ring_stack.yaml`），再设 `measured: true`。在那之前，程序不会在真机上跑这个任务。任务三要量哪 11 个尺寸，见 [docs/ring_sizes.svg](docs/ring_sizes.svg)。
 
 ### 5 和 6. 标定头顶相机和机械臂
 
@@ -284,7 +284,7 @@ uv run python -m gso101.service stop
 
 ## 测出你自己的成功率
 
-我们的题目是我们的；东西能放在哪，取决于你的相机和机械臂，所以**请画你自己的**。在这个文件夹里对编程 agent 说“给我的桌面画测试题”，它要做什么都写在[.agents/skills/test-layouts/SKILL.md](.agents/skills/test-layouts/SKILL.md) 里。也可以自己来：
+我们的题目是我们的；东西能放在哪，取决于你的相机和机械臂，所以**请画你自己的**。在这个文件夹里对编程 agent 说“给我的桌面画测试题”，它要做什么都写在 [.agents/skills/test-layouts/SKILL.md](.agents/skills/test-layouts/SKILL.md) 里。也可以自己来：
 
 ```bash
 uv run python tools/trials.py plan --task cube_plate --n 10   # 没有机械臂就加 --sim --far 420
@@ -343,7 +343,7 @@ uv run python tools/trials.py judge results/<文件夹> yes   # 或 no，可加 
 
 完整记录在 [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md)，每一处改动、放宽过哪些测试要求，都在里面。
 
-**借鉴了什么，和原题哪里不同。** 我们按[翁家翌的真机挑战](https://x.com/Trinkle23897/status/2138391328027443515)的规则做，只有一点不同：原题要的是行走移动，我们是桌上的一条机械臂。用这种办法在真机上改进程序，之前已经有人做过，例如 [ENPIRE](https://arxiv.org/abs/2606.19980)。运动学和相机标定用的是教科书方法；拿机械臂自己的轮廓标定相机，之前也有人做过，例如[EasyHeC++](https://arxiv.org/abs/2410.09293)。这里新的是：用这种办法在便宜的机械臂上写出三个操作任务，桌上的东西都不固定；怎么改出来的全程记录；以及一个给冻结版本随机出题记分的工具。代码由 Claude Code（Claude Opus 5.6 和 Sonnet 5.6）编写，任务三的一部分由 Google Antigravity 编写。人负责定目标、摆东西、判定，以及守在电源开关旁边。
+**借鉴了什么，和原题哪里不同。** 我们按[翁家翌的真机挑战](https://x.com/Trinkle23897/status/2138391328027443515)的规则做，只有一点不同：原题要的是行走移动，我们是桌上的一条机械臂。用这种办法在真机上改进程序，之前已经有人做过，例如 [ENPIRE](https://arxiv.org/abs/2606.19980)。运动学和相机标定用的是教科书方法；拿机械臂自己的轮廓标定相机，之前也有人做过，例如 [EasyHeC++](https://arxiv.org/abs/2410.09293)。这里新的是：用这种办法在便宜的机械臂上写出三个操作任务，桌上的东西都不固定；怎么改出来的全程记录；以及一个给冻结版本随机出题记分的工具。代码由 Claude Code（Claude Opus 5.6 和 Sonnet 5.6）编写，任务三的一部分由 Google Antigravity 编写。人负责定目标、摆东西、判定，以及守在电源开关旁边。
 
 ## 已知问题
 

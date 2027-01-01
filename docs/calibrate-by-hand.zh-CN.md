@@ -61,9 +61,9 @@ uv run python tools/calibrate.py arm                  # 终端二，约 4 分钟
 
 **怎样算过：** 最后一行是 `passed, you can run the tasks`，也就是平均误差不超过 3 mm、最大不超过 6 mm（我们是 1.6 和 3.2）。
 
-正常现象，不用管：远处的点可能被跳过（`did not feel the table`）；手指夹着方块时，终端一会打印`gripper: has held something for a while, its overload protection now limits the force (normal)`。
+正常现象，不用管：远处的点可能被跳过（`did not feel the table`）；手指夹着方块时，终端一会显示 `gripper: has held something for a while, its overload protection now limits the force (normal)`。
 
-**中途停下**，停在 `cannot see the cube after putting it down`：先改善灯光（见[出问题时](troubleshooting.zh-CN.md)），**把方块挪回左前方**（它现在可能正在机械臂要碰桌面的地方），再运行一次`calibrate.py arm`。
+**中途停下**，停在 `cannot see the cube after putting it down`：先改善灯光（见[出问题时](troubleshooting.zh-CN.md)），**把方块挪回左前方**（它现在可能正在机械臂要碰桌面的地方），再运行一次 `calibrate.py arm`。
 
 ## 用眼睛核对
 
