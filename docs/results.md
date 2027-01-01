@@ -94,6 +94,7 @@ little and, from `47f24f2` on, joints as sticky as recorded on our arm.
 | | an arm that falls short far out as ours does, sixteen layouts anywhere in reach (`python -m sim.anywhere slot_swap --runs 16 --arm real`) | | 16 of 16 | 16 of 16 |
 | | the same, calibrated without looking where the hand is (`--arm real-unseen`) | | **15 of 16** | **13 of 16** |
 | | that arm, the box exactly as in the rehearsal at 41 cm, six times; calibrated without and with looking | | **0 of 6**, then 6 of 6 | |
+| `7747e3e` | the same thirty; plain, then harder | 10 and 10 of 10 | 10 and 10 of 10 | 10 and 10 of 10 |
 | `aca96ee` | the same thirty, drawn for it; plain, then harder | 10 and 10 of 10 | 10 and 10 of 10 | 10 and 10 of 10 |
 | | the wrist camera drops out at random | | 20 of 20 | 20 of 20 |
 | | no wrist camera at all | | 60 of 60 | |
@@ -105,7 +106,7 @@ little and, from `47f24f2` on, joints as sticky as recorded on our arm.
 
 Task 1 with the photo 2.5 mm off: 239 of 240 other layouts. Where it failed, the program stopped and said so; once, in v2.2, both rings were on but the flat
 one sat askew, and the simulator does not count that. Each version also ran ten layouts per task before it was frozen; those records are in
-[results/](../results), and there, next to the plans of `aca96ee`, those of this version too (`sim_68b4420.jsonl`, `sim_harder_68b4420.jsonl`).
+[results/](../results), and there, next to the plans of `aca96ee`, those of the two later versions too (`sim_68b4420.jsonl`, `sim_harder_68b4420.jsonl`, and the same with `7747e3e`).
 
 ## Rounds of changes after feedback from the real arm
 
