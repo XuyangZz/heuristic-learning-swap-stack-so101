@@ -62,9 +62,10 @@ which slot was empty, and asked) and 24 of 24.
 out. With the far motion rewritten it went through to the end the same evening: 20 places measured, up to 41 cm out. Photo and hand agreed to 2.2 mm on
 average, 4.2 at most, so there was nothing to correct.
 
-**The wrist camera** (`tools/calibrate_wrist.py`). In the rehearsal it was refused: the pictures disagreed by 6.1 pixels. The sheet had been printed at 96 ×
-98 %, the arm leans sideways by about 2° without any joint showing it, and fingers covered some corners. With all three taken into account the
-same pictures put the sheet within 0.4 mm of where the overhead camera sees it, the old way 12 mm. Not run on the arm again yet.
+**The wrist camera** (`tools/calibrate_wrist.py`). In the rehearsal it was refused: the pictures disagreed by 6.1 pixels. Two things no
+joint shows had been left out: the arm leans sideways by about 2°, and near the base it moves about 3 % farther than its joints say. Fingers
+also covered some corners. With all this taken into account the same pictures put the sheet within 0.4 mm of where the overhead camera sees it,
+the old way 12 mm. Not run on the arm again yet.
 
 ## Simulation
 

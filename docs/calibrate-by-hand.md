@@ -22,7 +22,7 @@ The arm stays folded and has no power. If a service from an earlier session is r
 ([step 9](../README.md#9-shut-down)).
 
 1. Take everything off the desk. Measure the printed sheet: the line at the bottom right must be exactly 100 mm long, the
-   black-and-white field 270 mm by 189 mm. Printers shrink, and not both ways alike.
+   black-and-white field 270 mm by 189 mm. If not, print it again at "actual size".
 2. Start the web guide on the computer with the cameras, then open http://localhost:8766 (there is a demo button if you want to
    watch first):
 

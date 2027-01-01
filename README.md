@@ -107,7 +107,7 @@ uv run python -m gso101.service stop
 | **Wrist camera** | The same kind of webcam on the gripper, looking at the fingertips (the SO-ARM100 project has printable mounts). Tasks 2 and 3. |
 | **Green mat** | Plain, matte and **green**, under the whole work area. Things are found because they are not green. |
 | **Objects** | Task 1: a cube of about 3 cm and a white paper plate of about 14 cm. Tasks 2 and 3: [white printed parts](docs/parts), STL files and sizes included. |
-| **Calibration sheet** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf) on A4, landscape, at "actual size", not "fit to page". Check it with a ruler: the black-and-white field is 270 × 189 mm. Ours had come out at 96 × 98 %. For task 1 alone you do not need it if the arm calibrates itself. |
+| **Calibration sheet** | [docs/calibration_board_A4.pdf](docs/calibration_board_A4.pdf) on A4, landscape, at "actual size", not "fit to page". Check it with a ruler: the black-and-white field is 270 × 189 mm. For task 1 alone you do not need it if the arm calibrates itself. |
 | **Computer** | Linux, with USB ports for the arm and both cameras. |
 | **Power switch** | Something in reach that cuts the arm's power **at once**. |
 
