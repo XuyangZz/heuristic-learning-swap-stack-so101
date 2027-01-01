@@ -39,7 +39,7 @@ the program printed is in [rehearsal_log.txt](rehearsal_log.txt). Distances are 
 | 8 | `d8aedee` | 3 | all three things 38 to 41 cm out | done in 161 s, everything held at the first go |
 | 9 | `d8aedee` | 2 | 40 cm out | **failed.** Out there the hand was about 5 mm higher than the program thought, and five times the fingers closed above the bar without touching it. It then carried the box nearer, missed the bar once more and stopped |
 | 10 | `bda8380` | 2 | 33 cm out | done in 58 s: now it takes the box itself and carries it in |
-| 11 | `bda8380` | 2 | 40 cm out | **failed.** The box slid out of the closing fingers and ended up 43 cm away, out of reach. It stopped and said so |
+| 11 | `bda8380` | 2 | 40 cm out | **failed.** The box slid out of the closing fingers and ended up 44 cm away, out of reach. It stopped and said so |
 | 12 | `a8e01aa` | 2 | 39 cm out, turned by 58° | done in 94 s: carried in in two goes, then swapped |
 
 Nothing was called done that was not. Beyond 39 cm the slot box has not worked yet.
