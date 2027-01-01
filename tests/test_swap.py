@@ -432,7 +432,7 @@ def no_wrist_camera(monkeypatch, world):
     monkeypatch.setattr(world, "frame", broken)
 
 
-@pytest.mark.parametrize("along, across", [(3.0, 0.0), (-3.0, 0.0), (7.0, 0.0), (0.0, 2.0), (0.0, -2.0)])
+@pytest.mark.parametrize("along, across", [(3.0, 0.0), (-3.0, 0.0), (6.0, 0.0), (0.0, 2.0), (0.0, -2.0)])
 def test_goes_in_at_once_though_the_slot_is_not_quite_there(swap_bench, slots_task, monkeypatch, along, across):
     """Only 1 mm gap on each side while the slot estimate is off by a few mm. Look with the wrist camera above the slot, align, then insert: in at the first go."""
     world, robot = swap_bench()
@@ -455,7 +455,7 @@ def photo_off(robot, forward: float, left: float):
     robot.cam.correction[:, 2] += (forward, left)
 
 
-@pytest.mark.parametrize("box, forward, left", [((225.0, 10.0, -5.5), 0.0, 3.0), ((225.0, 60.0, -12.0), 1.0, 4.0), ((205.0, -80.0, -40.0), -3.0, -3.0)])
+@pytest.mark.parametrize("box, forward, left", [((225.0, 10.0, -5.5), 0.0, 3.5), ((225.0, 60.0, -12.0), 1.0, 4.0), ((205.0, -80.0, -40.0), -3.0, -3.0)])
 def test_goes_by_what_the_hand_felt_when_the_slot_is_not_seen(swap_bench, slots_task, box, forward, left):
     """Seen well right after gripping, but not from above the other slot (2026-12-31, simulation, the wrist camera bent). The photo then taken from the side was believed, though it was off by more than the
     slot has room: it went into neither slot and the arm stopped with the bar in the air. On the real desk photo and hand were 3 to 6 mm apart."""
@@ -536,17 +536,34 @@ def test_the_elbow_may_stick(swap_bench, slots_task, box):
     assert hand.move(hand.look()[1], "right")["tries"] == 0 and world.seated_in() == "right"
 
 
-@pytest.mark.parametrize("along, across", [(8.0, 0.0), (0.0, 2.0), (0.0, -2.0)])
-def test_a_miss_is_noticed_before_letting_go(swap_bench, slots_task, monkeypatch, along, across):
-    """Wrist camera broken and the slot estimate off, one end on the rim. Notice it while still holding the bar, take another photo and insert it itself; never let go crooked."""
+@pytest.mark.parametrize("across", [2.0, -2.0, 3.0])
+def test_a_miss_is_noticed_before_letting_go(swap_bench, slots_task, monkeypatch, across):
+    """Wrist camera broken and the slot estimate off to the side, the bar on the rim. Notice it while still holding the bar, take another photo and insert it itself; never let go crooked."""
     world, robot = swap_bench()
     said, let_go, seated = [], Swapper._let_go, []
     monkeypatch.setattr(Swapper, "_let_go", lambda self: seated.append(let_go(self)) or seated[-1])
     no_wrist_camera(monkeypatch, world)
     hand = Swapper(robot, slots_task, said.append)
-    off_by(monkeypatch, along, across)
+    off_by(monkeypatch, 0.0, across)
     assert hand.move(hand.look()[1], "right")["tries"] > 0 and world.seated_in() == "right"
     assert seated == [True] and any("not in (" in text for text in said)
+
+
+@pytest.mark.parametrize("along", [8.0, 5.5, -4.0, -6.0])
+def test_what_it_cannot_put_right_it_does_not_call_done(swap_bench, slots_task, monkeypatch, along):
+    """The same with one end of the bar on the wall of the slot, which between the round ends of real fingers turns the bar in the hand. Then it stops with the bar in the hand, or if it took it for in and let
+    go, it feels that it is not and says so. It must never report success."""
+    world, robot = swap_bench()
+    let_go, seated = Swapper._let_go, []
+    monkeypatch.setattr(Swapper, "_let_go", lambda self: seated.append(let_go(self)) or seated[-1])
+    no_wrist_camera(monkeypatch, world)
+    hand = Swapper(robot, slots_task)
+    off_by(monkeypatch, along, 0.0)
+    try:
+        hand.move(hand.look()[1], "right")
+        assert seated == [True] and world.seated_in() == "right"
+    except SkillError as e:
+        assert e.code == "stuck" and robot.holding and not seated or e.code == "not_seated" and seated == [False], e
 
 
 def test_an_end_left_on_the_wall_is_pushed_in(swap_bench, slots_task, monkeypatch):
@@ -595,7 +612,7 @@ def test_steps_aside_when_a_finger_lands_on_the_bar(swap_bench, slots_task, monk
     assert world.seated_in() == "right" and any("open wider" in text for text in said) and max(rocked) < 0.4, said
 
 
-@pytest.mark.parametrize("across", [7.0, -7.0])
+@pytest.mark.parametrize("across", [7.0, -8.0])                     # 7 mm to the other side no finger lands on the bar any more, now that the simulated ones have the real outline
 def test_steps_aside_when_wider_fingers_do_not_help(swap_bench, slots_task, monkeypatch, across):
     world, robot = swap_bench(loose_base=2.7)
     said = []

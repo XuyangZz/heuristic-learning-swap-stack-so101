@@ -56,8 +56,7 @@ def test_the_slot_box_may_stand_anywhere_at_any_angle(r, b, turn, bar):
 
 def test_a_box_lying_crosswise_does_not_fall_over(made):
     """2026-12-31: held by the two ends of the bar and pulled across its short side the box fell over on a desk with much friction. The bar then looked as if it stood in the other slot, and
-    that was reported as done. Now the box is turned on the spot first; and nothing may lift it. (As the fingers close, the moving one pushes the bar over to the other: that tips a box as light
-    as this by up to 12 degrees for a moment, wherever it stands. It would fall at 55.)"""
+    that was reported as done. Now the box itself is held, by its two ends, and carried just above the desk, all the way to where the bar can be swapped."""
     world, robot, task = made(swap, box=(*at(289, 24), 24.0 + 87.0), bar="left", desk=0.6, box_g=24.0)
     hand = Keeper(robot, task)
     tick, tipped = world.tick, [0.0]
@@ -68,11 +67,9 @@ def test_a_box_lying_crosswise_does_not_fall_over(made):
     world.tick = watched
     view = hand.look()[1]
     done = hand.fetch.bring(view)
-    assert done["turned_from_deg"] > 80 and 25 < abs(turned(world.box[:2], world.box[2])) < 68, (done, world.box)
     after = hand.look()[1]
-    assert after.bar == view.bar == world.seated_in() == "left"                 # turned, but the slots keep their names
-    done = hand.fetch.bring(after)
-    assert done["held_by"] == "sides" and polar(world.box[:2])[0] < 245 and world.seated_in() == "left" and tipped[0] < 15.0, (done, world.box, tipped)
+    assert done["held_by"] == "box" and polar(world.box[:2])[0] < 245 and tipped[0] < 15.0, (done, world.box, tipped)
+    assert after.bar == view.bar == world.seated_in() == "left"                 # the slots keep their names
 
 
 @pytest.mark.parametrize("r, b", [(250, -49), (294, -49), (265, 30)])
@@ -87,7 +84,7 @@ def test_the_fingertips_come_down_in_front_of_a_crosswise_box_not_on_it(made, r,
     assert abs(turned(world.box[:2], world.box[2])) < 60, world.box
 
 
-def test_a_box_lying_crosswise_very_far_out_is_carried_in_before_it_is_turned(made):
+def test_a_box_lying_crosswise_very_far_out_is_carried_in_in_two_goes(made):
     """2026-12-31, simulation: turned on the spot at 40 cm it was pushed to 43-45 cm, out of reach, in 5 of 12 runs. The fingers take the box itself by its two ends and
     carry it just above the desk. Sliding it on the desk instead it reared up by 21-28 degrees: so wide open the fingers hold it by its upper edges only."""
     world, robot, task = made(swap, box=(*at(397.6, -27.3), -27.3 + 85.8), bar="right", desk=0.6, box_g=24.0)
@@ -98,11 +95,15 @@ def test_a_box_lying_crosswise_very_far_out_is_carried_in_before_it_is_turned(ma
         tick()
         tipped[0] = max(tipped[0], float(np.degrees(np.arccos(np.clip(world.data.body("slots").xmat[8], -1, 1)))))
     world.tick = watched
-    done = hand.fetch.bring(hand.look()[1])
-    assert done["held_by"] == "box" and 280 < polar(world.box[:2])[0] < 325 and world.seated_in() == "right" and tipped[0] < 12.0, (done, world.box, tipped)
-    after = hand.look()[1]
-    assert abs(turned(world.box[:2], world.box[2])) > 70 and after.bar in ("right", None)            # still crosswise, and the slots keep their names
-    assert "turned_from_deg" in hand.fetch.bring(after)                                               # from here it is turned as before
+    goes = []
+    while polar(world.box[:2])[0] > 245 and len(goes) < 4:
+        try:
+            goes.append(hand.fetch.bring(hand.look()[1]).get("held_by", "turned"))
+        except SkillError as exc:                                   # once in 75 a stiff joint stops the hand just above the desk, and that looks like resting on something (2027-01-01)
+            assert exc.code == "blocked", exc
+            goes.append("blocked")
+    assert goes.count("box") == 2 and world.seated_in() == "right" and tipped[0] < 12.0, (goes, world.box, tipped)
+    assert hand.look()[1].bar in ("right", None)                    # the slots keep their names
 
 
 @pytest.mark.parametrize("felt, says", [(False, "came out"), (True, "misread")])
@@ -135,7 +136,7 @@ def test_to_left_makes_no_sense_for_a_box_lying_crosswise(made):
 
 def test_a_missed_bar_is_tried_elsewhere(made, monkeypatch):
     """The fingers close beside the bar twice, as with a photo that is far off: then it aims for the other slot, and later farther out or nearer. It never says done, and lets go of nothing it does not have."""
-    world, robot, task = made(swap, box=(*at(360, 30), 40.0), bar="left")
+    world, robot, task = made(swap, box=(*at(345, 30), 30.0 + 49.0), bar="left")              # turned like this it is the bar that is taken, not the box
     hand, tried = Keeper(robot, task), []
     monkeypatch.setattr(hand.fetch, "take", lambda way, fits: tried.append((round(polar(way.handle.xy)[0]), way.handle.shift)) or (_ for _ in ()).throw(RuntimeError("missed")))
     view = hand.look()[1]
@@ -162,19 +163,19 @@ def test_a_tow_may_start_with_the_arm_almost_straight(made):
 
 
 def test_when_there_is_no_way_on_with_it_in_the_hand_it_looks_again(made, monkeypatch):
-    """Taking hold of the bar may turn the box by 45 degrees. If there is then no way to pull it in, let go and take a new photo, instead of ending the run."""
-    world, robot, task = made(swap, box=(*at(320, 24), 24.0 + 40.0), bar="left")
+    """Taking hold of the box, or of the bar, may turn it by 45 degrees. If there is then no way to bring it in, let go and take a new photo, instead of ending the run."""
+    world, robot, task = made(swap, box=(*at(320, 24), 24.0 + 15.0), bar="left")
     said, tow, tried = [], Tow.tow, []
 
-    def no_way_once(self, way, stops, width):
+    def no_way_once(self, way, stops, width, *least):
         if tried:
-            return tow(self, way, stops, width)
+            return tow(self, way, stops, width, *least)
         tried.append(1)
         self.leave(grasp_point(width), robot.gripper.pct(way.handle.width + 2 * way.handle.room), way.lean)
         raise SkillError("no_way", "no path for bringing it nearer: no posture")
     monkeypatch.setattr(Tow, "tow", no_way_once)
     run = SwapRunner(robot, LocalSwapBrain(), task, None, None, said.append)
-    assert run.run(10) == "done" and world.seated_in() == "right" and run.missed == 1, said
+    assert run.run(10) == "done" and world.seated_in() == "right" and 1 <= run.missed <= 2, said         # the next try is by the bar, and now and then it is not caught at once
 
 
 def test_the_box_is_found_wherever_it_stands_whole_in_the_picture(made):

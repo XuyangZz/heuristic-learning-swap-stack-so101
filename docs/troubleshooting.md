@@ -30,6 +30,8 @@ one JSON file per step and the videos.
 | `find_base.py`: model and photo disagree, or it cannot pin the base down | The arm must be folded, uncovered and clearly visible; check the distance you typed in. |
 | `calibrate.py arm` ends with `error too large` | Keep only the cube on the desk, check the sizes in `cube_plate.yaml`, and run it again. |
 | `self_calibrate.py`: `the outline of the arm does not fit the pictures` | Look at `outline.jpg` in its run folder. The mat must be green and reach under the whole arm, the arm must not be green, and nothing may cover it. Then try again, or go [by hand](calibrate-by-hand.md). |
+| `calibrate.py far`: `the finger is not seen clearly, does not count` | Normal for some of the sixteen places: the wrist camera or the other finger covers it. |
+| `calibrate.py far`: `the finger was seen clearly in only N of M pictures, 6 are needed` | Nothing was changed. Lay the green mat under all of the reach, light it evenly, keep the camera's cable off the fingertip, and run it again. |
 | `calibrate_wrist.py`: only N pictures showed the sheet | The sheet must lie straight ahead, where the wrist camera sees it from above. |
 | `calibrate_wrist.py`: `the overhead camera does not see the sheet well enough` | The whole sheet must lie flat in the overhead picture, without glare, and the folded arm must not cover it. The arm has not moved yet. |
 | `calibrate_wrist.py`: `not saved: ...` | The line says what is wrong: the sheet is not flat, something moved during the run, the overhead camera and the arm (steps 5 and 6) are off, or something stood in the way and the hand could not lean or rise. The pictures are kept. |
@@ -42,6 +44,8 @@ one JSON file per step and the videos.
 | `nothing of the right size on the table` (or `no blob of the right colour and size`), though the cube is in view | Glare is washing out its top. Dim or shade the light, or move the cube off the bright patch. During the calibration fix the light itself: the arm puts the cube down on both sides. |
 | Grasps miss on a rig that worked before (`after closing the finger gap is only 3 mm`) | The camera, the base or the mat has probably moved. `uv run python tools/self_calibrate.py --check` tells you without moving the arm; then calibrate again. |
 | Grasps always off to one side, or `the post is not inside the ring` again and again | The wrist camera's view of the desk was never calibrated, or the camera was knocked: `uv run python tools/check_wrist.py --save`, or step 7 again. |
+| `... the hand cannot take hold of it there, even leaning` | It stands too far out. Put it nearer; on our arm the slot box has not worked beyond 39 cm. |
+| `something stands too close to the slot box for the fingers` | Far out the hand takes the box itself and needs room on both sides of it: move the other things away. |
 | A ring pops out as the fingers close, or `the fingers closed to 3 mm apart, did not catch` | Photo, arm and wrist camera disagree by a few millimetres, and the fingers have only 8 to spare. `tools/check_wrist.py --save`, then `run.py --task ring_stack --practice aim`. |
 | `the rings on the post are in the wrong order`, although they are right | The program reads the stack in the photo from above, and sheets lying flat cannot show where the middle of the lens is. Let the arm calibrate itself: of 46 photos of a correct stack it then read 39 right, with the sheet's calibration none. |
 | `no Gemini key found`, or the quota is used up | Only with `--brain gemini`: put the key into `.env`; the free tier allows 20 calls a day. |

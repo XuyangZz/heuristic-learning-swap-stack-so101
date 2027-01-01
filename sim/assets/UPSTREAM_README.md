@@ -29,6 +29,8 @@ and [RBE501-RL-arm-project](https://github.com/Gregory119/RBE501-RL-arm-project)
   and `moving_jaw_so101_v1` STL collision geoms.
 - Added box collision pads `pad_fixed` (`contype="2"`) and `pad_moving` (`contype="4"`), plus an updated
   `moving_jaw_so101_v1` body quaternion so the pads meet parallel on a 30 mm cube.
+- Added `tip_fixed_0..3` and `tip_moving_0..3`, the round ends of both fingers measured from the meshes;
+  `sim/world.py` shortens the square pads to the part above them.
 - Added the `aruco_jaw_tag` visual box geom (`material="mat_marker_10"`, 25 mm outer tile) on the
   camera-facing (`+y`) flat face of the fixed-jaw housing (`pos="-0.0114 0.0255 -0.0244"`).
 - Changed structural part material `rgba` from yellow (`1 0.82 0.12 1`) to off-white (`0.95 0.95 0.95 1`).

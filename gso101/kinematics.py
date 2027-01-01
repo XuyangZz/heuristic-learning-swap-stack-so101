@@ -47,6 +47,12 @@ def grasp_point(width_mm: float, side_clearance_mm: float = 0.0) -> np.ndarray:
     return np.array([FIXED_FACE_X + width_mm / 2 + side_clearance_mm, 0.0, TIP_Z])
 
 
+def across(columns, v) -> np.ndarray:
+    """Cross product of every column with v, to the last bit what np.cross gives; that one took a third of the time of working out a posture."""
+    x, y, z = columns
+    return np.array([y * v[2] - z * v[1], z * v[0] - x * v[2], x * v[1] - y * v[0]])
+
+
 class Kinematics:
     """One instance per thread: MuJoCo data cannot be shared.
 
@@ -106,18 +112,18 @@ class Kinematics:
         return float(b[0] - a[0] - 3.0)
 
     def solve(self, xyz_mm, local_mm, jaw_yaw_deg: float, seed_deg=None, max_tilt_deg: float = 0.0,
-              lean_deg: float = 0.0, near: bool = False) -> np.ndarray:
+              lean_deg: float = 0.0, near: bool = False, toward_deg: float | None = None) -> np.ndarray:
         """Joint angles that bring the point local_mm of the gripper to xyz_mm with closing direction jaw_yaw_deg (180 deg
         equivalent).
 
-        lean_deg tilts the fingertips outwards, 0 is vertical. Exact solutions first; if unreachable, the one with the
+        lean_deg tilts the fingertips outwards, 0 is vertical; towards toward_deg, by default straight towards the point. Exact solutions first; if unreachable, the one with the
         least tilt within max_tilt_deg; otherwise an error, never an approximation. near=True searches only around seed,
         for continuous paths.
         """
         xyz, local = np.asarray(xyz_mm, float), np.asarray(local_mm, float)
         yaw = np.radians(jaw_yaw_deg)
         want = np.array([np.cos(yaw), np.sin(yaw)])
-        bearing = np.arctan2(xyz[1], xyz[0] - PAN_AXIS_X)
+        bearing = np.arctan2(xyz[1], xyz[0] - PAN_AXIS_X) if toward_deg is None else np.radians(toward_deg)
         lean = np.radians(lean_deg)
         axis = np.array([-np.sin(lean) * np.cos(bearing), -np.sin(lean) * np.sin(bearing), np.cos(lean)])
         lo, hi = self.limits[:, 0], self.limits[:, 1]
@@ -166,7 +172,7 @@ class Kinematics:
             mujoco.mj_comPos(self.model, self.data)
             mujoco.mj_jac(self.model, self.data, jp, jr, (p + rot @ local) / 1000.0, self._body)
             turn = jr[:, dof]                                   # rotation axis per radian
-            d_up, d_jaw = np.cross(turn.T, rot[:, 2]).T, np.cross(turn.T, rot[:, 0]).T
+            d_up, d_jaw = across(turn, rot[:, 2]), across(turn, rot[:, 0])
             jac = np.vstack([jp[:, dof] * 1000.0, tilt_weight * deg * d_up[:2],
                              0.8 * deg * (d_jaw[0] * want[1] - d_jaw[1] * want[0])]) / deg
             free = np.ones(5, bool)

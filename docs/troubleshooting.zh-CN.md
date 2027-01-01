@@ -29,6 +29,8 @@
 | `find_base.py` 说模型和照片对不上或定不下来 | 机械臂要折叠、不被遮挡、看得清；重新核对填的到底座的距离。 |
 | `calibrate.py arm` 最后显示 `error too large` | 桌上只留方块，核对 `cube_plate.yaml` 的尺寸，重做。 |
 | `self_calibrate.py` 说 `the outline of the arm does not fit the pictures` | 看它的运行文件夹里的 `outline.jpg`。桌垫要是绿色的，整条手臂下面都要铺到；手臂不能是绿色的，也不能被东西挡住。改好再试，或改用[人工标定](calibrate-by-hand.zh-CN.md)。 |
+| `calibrate.py far`：`the finger is not seen clearly, does not count` | 16 个地方里有几处这样是正常的：手指被腕部相机或另一根手指挡住了。 |
+| `calibrate.py far`：`the finger was seen clearly in only N of M pictures, 6 are needed` | 标定没有被改动。绿色桌垫要铺到手够得到的每一处，光要匀，别让相机的线搭在指尖上，再运行一次。 |
 | `calibrate_wrist.py`：只有 N 张照片看到了纸 | 纸要放在正前方，手悬到上方时腕部相机看得见。 |
 | `calibrate_wrist.py`：`the overhead camera does not see the sheet well enough` | 整张纸要平放在头顶相机的画面里，不能反光，也不能被折叠着的手臂挡住。这时手臂还没动。 |
 | `calibrate_wrist.py`：`not saved: ...` | 那一行会说哪里不对：纸没压平、中途有东西动过、头顶相机和机械臂（第 5、6 步）没标好，或者旁边有东西挡着，手没法倾斜和抬高。照片都留着。 |
@@ -41,6 +43,8 @@
 | 方块明明在画面里，却报 `nothing of the right size on the table`（或 `no blob of the right colour and size`） | 反光把方块顶面照白了。把灯调暗或挡住，或把方块挪出亮斑。标定时要改灯光本身：方块会被放到左右两边。 |
 | 以前能用，现在抓空（`after closing the finger gap is only 3 mm`） | 多半是相机、底座或桌垫动过了。`uv run python tools/self_calibrate.py --check` 能告诉你，机械臂不动；然后重新标定。 |
 | 抓取总偏向一边，或反复说 `the post is not inside the ring` | 腕部相机看到的桌面没标定过，或者它被碰歪了：运行 `uv run python tools/check_wrist.py --save`，或重做第 7 步。 |
+| `... the hand cannot take hold of it there, even leaning` | 东西放得太远，挪近一点；在我们的机械臂上，槽盒在 39 cm 以外还没做成过。 |
+| `something stands too close to the slot box for the fingers` | 在远处，手直接夹盒子，两侧都要留出空位：把旁边的东西挪开。 |
 | 手指一合环就飞出去，或说 `the fingers closed to 3 mm apart, did not catch` | 照片、手臂、腕部相机之间差了几毫米，而手指两侧只有 8 mm 余量。先运行 `tools/check_wrist.py --save`，再运行 `run.py --task ring_stack --practice aim`。 |
 | 环明明套对了，却说 `the rings on the post are in the wrong order` | 套好的环是从上方的照片里认的，而平放的标定纸定不出镜头的中心。让机械臂自己标定：同样 46 张套对了的照片，它读对 39 张，用标定纸的一张都读不对。 |
 | `no Gemini key found`，或额度用完 | 只有用 `--brain gemini` 才会碰到：把密钥写进 `.env`；免费额度每天 20 次。 |

@@ -1,0 +1,228 @@
+What the program printed in the twelve runs of the rehearsal on the real arm, in the order they were run. Nothing is left out.
+The number in front of a line is the time since the start in seconds. 'differs from the picture' compares what stood on the desk with the layout
+that had been drawn; in the rehearsal that only was a hint. Places are in mm, x forward and y to the left, from a point 39 mm behind the turning axis.
+
+== run 1: 31 December 2026, 18:54, commit d0d4b04. task 1, cube 21 cm and plate 26 cm from the turning axis of the base
+seen: {"cube": [245.5, 52.6], "yaw": 23.4, "plate": [272.7, -106.1]}
+  differs from the picture: the cube is 40 mm off: move it 21 mm towards the base and 34 mm to the arm's left
+  differs from the picture: the plate is 48 mm off: move it 47 mm towards the base and 10 mm to the arm's right
+  differs from the picture: turn the cube as drawn
+    2  [local] pick cube [610, 504] | rule
+   12    done: holding it, finger gap 26.7 mm
+   14  [local] place plate [548, 672] | rule
+   25    done: released it there
+   29  [local] done  [] | placed
+   29  local check: passed (cube is 3 mm from the centre of plate)
+RESULT cube_plate near: done, 35 s
+
+== run 2: 31 December 2026, 18:56, commit d0d4b04. task 1, cube and plate 38 cm out
+seen: {"cube": [337.2, 230.5], "yaw": 41.8, "plate": [369.4, -184.7]}
+  differs from the picture: the cube is 18 mm off: move it 13 mm away from the base and 12 mm to the arm's right
+  differs from the picture: the plate is 49 mm off: move it 39 mm towards the base and 30 mm to the arm's left
+  differs from the picture: turn the cube as drawn
+    1  [local] pick cube [449, 313] | rule
+   14    done: holding it, finger gap 26.8 mm
+   19  [local] place plate [363, 751] | rule
+   28    done: released it there
+   33  [local] done  [] | placed
+   33  local check: passed (cube is 5 mm from the centre of plate)
+RESULT cube_plate far: done, 39 s
+
+== run 3: 31 December 2026, 18:57, commit d0d4b04. task 2, box 24 cm out
+seen: {"box": [274.6, 66.2], "yaw": 32.0, "bar": "left"}
+  differs from the picture: the box is 35 mm off: move it 33 mm towards the base and 12 mm to the arm's right
+  differs from the picture: turn the box as drawn
+    1  the slot box at (275, 66) mm is out of the upright hand's reach; dragging it to a better place first
+    1    holding the bar as a handle, dragging the box to (224, 67), turning -37 degrees
+   21  [local] bar in left, move right | rule
+   38    done: fully in, released
+   43    photo check: the bar is in the right slot, the box moved 8.1 mm
+   44  [local] bar in right, done  | in place
+   44  local check: passed
+RESULT slot_swap near: done, 44 s
+
+== run 4: 31 December 2026, 19:01, commit d0d4b04. task 2, box 41 cm out
+seen: {"box": [378.3, -222.9], "yaw": 30.3, "bar": null, "unsure": "the two slots look equally white, cannot tell where the bar is. Turn off a few lamps so the empty slot has a shadow, and try again"}
+  differs from the picture: the box is 51 mm off: move it 13 mm towards the base and 49 mm to the arm's left
+  differs from the picture: turn the box as drawn
+    9  the slot box at (378, -223) mm is far out; dragging it to a better place first
+   19    the box is 42 cm out, 34 degrees to the right: towing it in to 32 cm by the bar, the hand leaning 60 degrees
+   29    the fingers closed to 3 mm apart, so it is not between them
+   33  the slot box at (384, -221) mm is far out; dragging it to a better place first
+   34    the box lies crosswise 41 cm out, 33 degrees to the right: carrying it in to 32 cm first, held by its two ends, the hand leaning 55 degrees
+   48    the box lies crosswise 41 cm out, 33 degrees to the right: turning it first, by pushing its left end outwards
+   69  the slot box at (418, -214) mm is far out; dragging it to a better place first
+   73    the box is 43 cm out, 28 degrees to the right: towing it in to 38 cm by the bar, the hand leaning 75 degrees
+   90    it slipped out of the fingers on the way
+   97  the slot box at (443, -182) mm is far out; dragging it to a better place first
+   98    at 44 cm, 26 degrees to the right: the hand cannot take hold of it there, even leaning
+RESULT slot_swap far: stopped, 104 s
+
+== run 5: 31 December 2026, 19:09, commit d0d4b04. task 3, near
+seen: {"peg": [250.1, 44.6], "flat": [276.4, -48.8], "tall": [201.1, -128.1], "on": []}
+  differs from the picture: the post is 33 mm off: move it 23 mm towards the base and 24 mm to the arm's left
+  differs from the picture: the flat ring is 18 mm off: move it 18 mm towards the base and 2 mm to the arm's left
+  differs from the picture: the tall ring is 26 mm off: move it 24 mm towards the base and 10 mm to the arm's right
+    3  [local] on the post: nothing; stack flat | rule
+   34      try 1 did not go on (the post is not inside the ring), trying another spot right here
+   69      try 2 did not go on (resting on top of the post), trying another spot right here
+   86      try 3 did not go on (the post is not inside the ring), trying another spot right here
+   91      try 4 did not go on (the ring twisted in the fingers), putting it down nearby to settle level, then trying again
+  130      try 5 did not go on (the ring twisted in the fingers), putting it down nearby to settle level, then trying again
+  166    done: the flat ring is on and has dropped to the bottom
+  166  [local] on the post: flat ring; stack tall | rule
+  172    flat ring not actually on the post; photographing again
+  176  [local] on the post: flat ring; stack tall | rule
+  212    done: the tall ring is on and has dropped to the bottom
+  219    photo check passed: the post holds flat ring, tall ring
+  219  [local] on the post: flat ring, tall ring; done  | all on the peg
+  219  local check: passed
+RESULT ring_stack near: done, 220 s
+
+== run 6: 1 January 2027, 00:28, commit 1fec061. task 3, post and rings 24 to 28 cm out
+seen: {"peg": [276.5, 62.2], "flat": [313.8, -31.5], "tall": [237.8, -134.4], "on": []}
+  differs from the picture: the post is 50 mm off: move it 50 mm towards the base and 6 mm to the arm's left
+  differs from the picture: the flat ring is 57 mm off: move it 55 mm towards the base and 15 mm to the arm's right
+  differs from the picture: the tall ring is 61 mm off: move it 61 mm towards the base and 4 mm to the arm's right
+    4  too far for stacking: flat ring; bringing it nearer first
+    4      the flat ring is 28 cm out: bringing it nearer
+   18    after closing the finger gap is only 3 mm, flat ring was missed
+   24  too far for stacking: flat ring; bringing it nearer first
+   24      the flat ring is 33 cm out: bringing it nearer
+   35    after closing the finger gap is only 3 mm, flat ring was missed
+   41  too far for stacking: flat ring; bringing it nearer first
+   41      the flat ring is 35 cm out: bringing it nearer
+   51    after closing the finger gap is only 3 mm, flat ring was missed
+   58  too far for stacking: flat ring; bringing it nearer first
+   58      the flat ring is 36 cm out: bringing it nearer
+   68    after closing the finger gap is only 3 mm, flat ring was missed
+   75  too far for stacking: flat ring; bringing it nearer first
+   75      the flat ring is 38 cm out: bringing it nearer
+   85    after closing the finger gap is only 3 mm, flat ring was missed
+   92  too far for stacking: flat ring; bringing it nearer first
+   92      the flat ring is 39 cm out: bringing it nearer
+  102    after closing the finger gap is only 3 mm, flat ring was missed
+  107  [local] on the post: nothing; stack flat | rule
+  109      the flat ring is 41 cm out: bringing it nearer
+  119    failed: after closing the finger gap is only 3 mm, flat ring was missed
+  124  [local] on the post: nothing; stack flat | rule
+  126      the flat ring is 42 cm out: bringing it nearer
+  126    failed: flat ring at (437, 134) mm is outside the workspace, put it closer
+  128  [local] on the post: nothing; stack flat | rule
+  130      the flat ring is 42 cm out: bringing it nearer
+  130    failed: flat ring at (437, 134) mm is outside the workspace, put it closer
+  132  [local] on the post: nothing; ask_human  | 3 failures in a row
+RESULT ring_stack near: stopped, 138 s
+
+== run 7: 1 January 2027, 01:29, commit 87acc7e. task 3, post and rings 26 to 29 cm out
+seen: {"peg": [289.0, 86.2], "flat": [327.0, -37.5], "tall": [277.8, -172.7], "on": []}
+  differs from the picture: the post is 65 mm off: move it 62 mm towards the base and 18 mm to the arm's right
+  differs from the picture: the flat ring is 69 mm off: move it 68 mm towards the base and 9 mm to the arm's right
+  differs from the picture: the tall ring is 107 mm off: move it 101 mm towards the base and 35 mm to the arm's left
+    2  too far for stacking: post, flat ring, tall ring; bringing it nearer first
+    7    the post is 26 cm out, 19 degrees to the left: towing it to 20 cm, the hand leaning 10 degrees
+   31  too far for stacking: flat ring, tall ring; bringing it nearer first
+   31      the flat ring is 29 cm out: bringing it nearer
+   56  too far for stacking: tall ring; bringing it nearer first
+   56      the tall ring is 29 cm out: bringing it nearer
+   80  [local] on the post: nothing; stack flat | rule
+  113    done: the flat ring is on and has dropped to the bottom
+  113  [local] on the post: flat ring; stack tall | rule
+  146    done: the tall ring is on and has dropped to the bottom
+  152    photo check passed: the post holds flat ring, tall ring
+  152  [local] on the post: flat ring, tall ring; done  | all on the peg
+  152  local check: passed
+  the wrist camera dropped while recording: wrist camera: camera /dev/v4l/by-path/pci-0000:00:14.0-usb-0:11:1.0-video-index0: 12 reads in a row failed
+  the wrist camera was gone from 43 s to 48 s; in between the film shows its last picture
+RESULT ring_stack near: done, 153 s
+
+== run 8: 1 January 2027, 01:55, commit d8aedee. task 3, post and rings 38 to 41 cm out
+seen: {"peg": [398.5, 112.4], "flat": [434.3, -49.5], "tall": [379.7, -220.1], "on": []}
+  differs from the picture: the post is 83 mm off: move it 48 mm towards the base and 68 mm to the arm's left
+  differs from the picture: the flat ring is 53 mm off: move it 46 mm towards the base and 25 mm to the arm's left
+  differs from the picture: the tall ring is 74 mm off: move it 73 mm towards the base and 11 mm to the arm's left
+    3  too far for stacking: post, flat ring, tall ring; bringing it nearer first
+   10    the post is 38 cm out, 17 degrees to the left: towing it to 20 cm, the hand leaning 45 degrees
+   39  too far for stacking: flat ring, tall ring; bringing it nearer first
+   39      the flat ring is 40 cm out: bringing it nearer
+   66  too far for stacking: tall ring; bringing it nearer first
+   66      the tall ring is 41 cm out: bringing it nearer
+   91  [local] on the post: nothing; stack flat | rule
+  121    done: the flat ring is on and has dropped to the bottom
+  121  [local] on the post: flat ring; stack tall | rule
+  153    done: the tall ring is on and has dropped to the bottom
+  160    photo check passed: the post holds flat ring, tall ring
+  160  [local] on the post: flat ring, tall ring; done  | all on the peg
+  160  local check: passed
+RESULT ring_stack far: done, 161 s
+
+== run 9: 1 January 2027, 02:04, commit d8aedee. task 2, box 40 cm out
+seen: {"box": [376.1, -208.7], "yaw": 32.0, "bar": null, "unsure": "the two slots look equally white, cannot tell where the bar is. Turn off a few lamps so the empty slot has a shadow, and try again"}
+  differs from the picture: the box is 37 mm off: move it 11 mm towards the base and 35 mm to the arm's left
+  differs from the picture: turn the box as drawn
+    9  the slot box at (376, -209) mm is far out; dragging it to a better place first
+   13    the box is 41 cm out, 32 degrees to the right: towing it in to 20 cm by the bar, the hand leaning 55 degrees
+   23    the fingers closed to 3 mm apart, so it is not between them
+   27  the slot box at (376, -209) mm is far out; dragging it to a better place first
+   28    the box is 39 cm out, 31 degrees to the right: towing it in to 20 cm by the bar, the hand leaning 45 degrees
+   38    the fingers closed to 3 mm apart, so it is not between them
+   42  the slot box at (376, -209) mm is far out; dragging it to a better place first
+   52    the box is 41 cm out, 32 degrees to the right: towing it in to 32 cm by the bar, the hand leaning 60 degrees
+   62    the fingers closed to 3 mm apart, so it is not between them
+   67  the slot box at (376, -209) mm is far out; dragging it to a better place first
+   70    the box is 39 cm out, 31 degrees to the right: towing it in to 20 cm by the bar, the hand leaning 50 degrees
+   80    the fingers closed to 3 mm apart, so it is not between them
+   84  the slot box at (376, -209) mm is far out; dragging it to a better place first
+   85    the box is 41 cm out, 32 degrees to the right: towing it in to 20 cm by the bar, the hand leaning 50 degrees
+   95    the fingers closed to 3 mm apart, so it is not between them
+   99  the slot box at (372, -214) mm is far out; dragging it to a better place first
+  102    the box lies crosswise 40 cm out, 33 degrees to the right: carrying it in to 30 cm first, held by its two ends, the hand leaning 50 degrees
+  124  the slot box at (291, -159) mm is far out; dragging it to a better place first
+  124    the box lies crosswise 30 cm out, 32 degrees to the right: turning it first, by pushing its left end outwards
+  149  the slot box at (317, -180) mm is far out; dragging it to a better place first
+  152    the box is 32 cm out, 32 degrees to the right: towing it in to 20 cm by the bar, the hand leaning 20 degrees
+  163    the fingers closed to 3 mm apart, so it is not between them
+  173  the slot box at (317, -180) mm is far out; dragging it to a better place first
+  173    did not get hold of the bar; please put the box about 20 cm in front of the arm, to the left or to the right
+RESULT slot_swap far: stopped, 181 s
+
+== run 10: 1 January 2027, 07:20, commit bda8380. task 2, box 33 cm out
+seen: {"box": [313.4, -182.0], "yaw": 36.8, "bar": null, "unsure": "the two slots look equally white, cannot tell where the bar is. Turn off a few lamps so the empty slot has a shadow, and try again"}
+  differs from the picture: the box is 53 mm off: move it 52 mm away from the base and 8 mm to the arm's left
+  differs from the picture: turn the box as drawn
+   10  the slot box at (313, -182) mm is far out; dragging it to a better place first
+   11    the box is 33 cm out, 34 degrees to the right: taking the box itself and carrying it in to 20 cm, the hand leaning 25 degrees
+   34  [local] bar in right, move left | rule
+   38    the wrist camera cannot see the box clearly before gripping; going by the photo
+   52    done: fully in, released
+   57    photo check: the bar is in the left slot, the box moved 12.4 mm
+   57  [local] bar in left, done  | in place
+   57  local check: passed
+RESULT slot_swap far: done, 58 s
+
+== run 11: 1 January 2027, 07:26, commit bda8380. task 2, box 40 cm out
+seen: {"box": [367.5, -236.7], "yaw": 24.0, "bar": null, "unsure": "the two slots look equally white, cannot tell where the bar is. Turn off a few lamps so the empty slot has a shadow, and try again"}
+  differs from the picture: the box is 63 mm off: move it 2 mm towards the base and 63 mm to the arm's left
+  differs from the picture: turn the box as drawn
+   10  the slot box at (368, -237) mm is far out; dragging it to a better place first
+   10    the box is 41 cm out, 36 degrees to the right: taking the box itself and carrying it in to 30 cm, the hand leaning 55 degrees
+   25    the fingers closed to 3 mm apart, so it is not between them
+   29  the slot box at (410, -233) mm is far out; dragging it to a better place first
+   30    at 43 cm, 31 degrees to the right: the hand cannot bring it nearer
+RESULT slot_swap far: stopped, 39 s
+
+== run 12: 1 January 2027, 08:31, commit a8e01aa. task 2, box 39 cm out
+seen: {"box": [344.6, -235.7], "yaw": 20.1, "bar": null, "unsure": "the two slots look equally white, cannot tell where the bar is. Turn off a few lamps so the empty slot has a shadow, and try again"}
+  differs from the picture: the box is 65 mm off: move it 21 mm away from the base and 62 mm to the arm's left
+  differs from the picture: turn the box as drawn
+   10  the slot box at (344, -236) mm is far out; dragging it to a better place first
+   10    the box is 39 cm out, 38 degrees to the right: taking the box itself and carrying it in to 30 cm, the hand leaning 45 degrees
+   40  the slot box at (261, -173) mm is far out; dragging it to a better place first
+   40    the box is 28 cm out, 38 degrees to the right: taking the box itself and carrying it in to 20 cm, the hand leaning 10 degrees
+   67  [local] bar in left, move right | rule
+   73    the wrist camera cannot see the box clearly before gripping; going by the photo
+   88    done: fully in, released
+   94    photo check: the bar is in the right slot, the box moved 4.0 mm
+   94  [local] bar in right, done  | in place
+   94  local check: passed
+RESULT slot_swap far: done, 94 s

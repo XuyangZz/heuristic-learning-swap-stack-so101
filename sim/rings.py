@@ -5,7 +5,7 @@ import mujoco
 import numpy as np
 
 from gso101.rings import Parts
-from sim.world import SimWorld
+from sim.world import SimWorld, fingers
 
 PETALS = 24             # rings and base are built from this many segments each; the clear hole size is unchanged
 OVERLAP = 1.3           # each segment is this many times wider than its share, overlapping. No gaps, or a falling ring's little feet catch in them and it jams crooked
@@ -56,23 +56,11 @@ class RingWorld(SimWorld):
         m.opt.impratio, m.opt.noslip_iterations = 500, 100          # see sim/slots.py: with default settings friction "creeps"
         table = m.geom("table")
         table.friction[:], table.contype[0], table.conaffinity[0] = [desk, 0.005, 0.0001], 0, HAND | FEET | TIP
-        self._short_pads()
         # a round ring touches a pad along a vertical line, so turning about that contact also has friction: coefficient x contact length / 4. The simulation often finds only one contact point; without adding it the ring swings like a pendulum
-        for name in ("pad_fixed", "pad_moving"):
-            pad = m.geom(name)
-            pad.condim[0], pad.friction[1] = 4, pad.friction[0] * GRIP_LINE / 4000
+        for g in fingers(m):
+            m.geom_condim[g], m.geom_friction[g, 1] = 4, m.geom_friction[g, 0] * GRIP_LINE / 4000
         spots = {"flat": (230.0, 90.0), "tall": (230.0, -90.0), **(rings or {})}
         self.lay(peg, **spots)
-
-    def _short_pads(self):
-        """A real finger is flat only 16 mm up from the tip; above that it recedes 2-4 mm and touches nothing. The pads in the original model are 28 mm long."""
-        hand = self.data.body("gripper").xmat.reshape(3, 3)
-        for name in ("pad_fixed", "pad_moving"):
-            g, axis = self.model.geom(name), np.zeros(9)
-            mujoco.mju_quat2Mat(axis, g.quat)
-            up = np.sign(hand[:, 2] @ self.data.geom(name).xmat.reshape(3, 3)[:, 2])       # whether the long side of the pad points to the wrist or the fingertip
-            g.pos[:] = g.pos - axis.reshape(3, 3)[:, 2] * up * (g.size[2] - 0.008)
-            g.size[2] = 0.008
 
     def _put(self, name, xy, height=0.0, yaw=0.0, tilt=0.0):
         """height is the bottom face above the table. tilt is how many degrees it is tipped about the y axis."""

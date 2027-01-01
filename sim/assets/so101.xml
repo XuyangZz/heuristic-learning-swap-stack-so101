@@ -109,7 +109,17 @@
                 <site name="gripperframe" pos="0.014 0 -0.103" quat="0.707107 -0 0.707107 -2.37788e-17" size="0.001" type="sphere" rgba="0 0 0 0" group="3" />
                 <!-- Fixed finger pad (box, collides with the object only; never with the other pad or the floor). Its inner face is
                      at x=-7.9 mm, matching the real fixed finger mesh face. -->
-                <geom name="pad_fixed" class="collision" type="box" pos="-0.0094 0 -0.089" size="0.0015 0.007 0.014" friction="1.5 0.05 0.005" solref="0.005 1" solimp="0.95 0.99 0.001" contype="2" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                <geom name="pad_fixed" class="collision" type="box" pos="-0.0094 0 -0.089" size="0.0015 0.007 0.014" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="2" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                <geom name="heel_fixed" class="collision" type="box" pos="-0.0094 0 -0.089" size="0.0015 0.007 0.014" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="2" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                <!-- The real finger is round at its end: 3 mm wide at the very tip, 8 mm wide 4 mm up, 11 mm wide 10 mm up. Measured from the mesh, but ending
+                     1.4 mm above its tip like the square pad did: the calibration kept for the simulation goes with that.
+                     sim/world.py shortens the square pad to where the finger is wide.
+                     How soft the contact is (solref 0.012) comes from the real arm: opened by 0.6 % of its range for a moment the gripper keeps a ring, by 1.5 % it
+                     loses it. At 0.005, as for the square pad, the many small contacts were so stiff that the flat ring fell out at 0.5 %. -->
+                <geom name="tip_fixed_0" class="collision" type="box" pos="-0.0094 0 -0.10240" size="0.0015 0.0018 0.00060" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="2" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                <geom name="tip_fixed_1" class="collision" type="box" pos="-0.0094 0 -0.10080" size="0.0015 0.0029 0.00100" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="2" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                <geom name="tip_fixed_2" class="collision" type="box" pos="-0.0094 0 -0.09855" size="0.0015 0.0041 0.00125" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="2" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                <geom name="tip_fixed_3" class="collision" type="box" pos="-0.0094 0 -0.09530" size="0.0015 0.0051 0.00200" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="2" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
                 
                 <!-- ArUco Jaw Tag (ID 10), 25 mm outer tile (19.53 mm black pattern + 2.73 mm border), mounted flush on
                      the camera-facing (+y) flat face of the fixed-jaw housing (matching the real mount): fixed fingertip
@@ -130,7 +140,13 @@
                   <!-- Moving finger pad: vertical (parallel to the fixed pad) when the jaw stalls on a 30 mm object (gripper about -22 deg).
                        The open gap is 40 mm (fixed pad face 20 mm from the grasp site), so a cube centred on the site has 5 mm
                        of clearance to the fixed pad while the jaws descend; closing then slides it 5 mm against the fixed pad. -->
-                  <geom name="pad_moving" class="collision" type="box" pos="-0.013457 -0.064227 0.0188" quat="0.704225 -0.704225 0.063774 -0.063774" size="0.0015 0.007 0.014" friction="1.5 0.05 0.005" solref="0.005 1" solimp="0.95 0.99 0.001" contype="4" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                  <geom name="pad_moving" class="collision" type="box" pos="-0.013457 -0.064227 0.0188" quat="0.704225 -0.704225 0.063774 -0.063774" size="0.0015 0.007 0.014" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="4" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                  <geom name="heel_moving" class="collision" type="box" pos="-0.013457 -0.064227 0.0188" quat="0.704225 -0.704225 0.063774 -0.063774" size="0.0015 0.007 0.014" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="4" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                  <!-- the round end of this finger, as above -->
+                  <geom name="tip_moving_0" class="collision" type="box" pos="-0.016168 -0.079072 0.018800" quat="0.704225 -0.704225 0.063774 -0.063774" size="0.0015 0.0018 0.00060" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="4" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                  <geom name="tip_moving_1" class="collision" type="box" pos="-0.015880 -0.077498 0.018800" quat="0.704225 -0.704225 0.063774 -0.063774" size="0.0015 0.0029 0.00100" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="4" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                  <geom name="tip_moving_2" class="collision" type="box" pos="-0.015476 -0.075284 0.018800" quat="0.704225 -0.704225 0.063774 -0.063774" size="0.0015 0.0041 0.00125" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="4" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
+                  <geom name="tip_moving_3" class="collision" type="box" pos="-0.014892 -0.072087 0.018800" quat="0.704225 -0.704225 0.063774 -0.063774" size="0.0015 0.0051 0.00200" friction="1.5 0.05 0.005" solref="0.012 1" solimp="0.95 0.99 0.001" contype="4" conaffinity="0" rgba="0.2 0.8 0.2 0.3" />
                 </body>
               </body>
             </body>

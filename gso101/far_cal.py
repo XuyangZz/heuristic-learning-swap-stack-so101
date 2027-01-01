@@ -10,8 +10,9 @@ near the arm is a centimetre out there (2026-12-30: 12 mm on the left of the aut
 
 The first is needed because the third cannot show it: a hand that is 8 mm short takes the cube 8 mm short and puts it down 8 mm short, and the photo agrees. Taking hold of something by
 its edge is where it shows (2026-12-31, real arm: the fingers came down on the empty slot instead of the bar, then caught the box by its corner and pushed it away).
-Where it came from: the arm had calibrated the overhead camera with its own hand near the base, and there it moves 99 mm where its joints say 96. So the photo puts everything some 2 % too near.
-Near the base the hand is off alike and nothing shows; leaning far out its joints are right, and it stopped 6 to 9 mm short of what it was sent to, 2.1 % of the distance.
+Where it came from: mostly the scale of the photo. The arm had calibrated the overhead camera with its own hand near the base, and there it moves 99 mm where its joints say 96. So on the right the
+photo puts things some 2 % too near. Near the base the hand is off alike and nothing shows; leaning far out its joints are right, and it stopped 6 to 9 mm short of what it was sent to. On the left
+it was much less (about 3 mm at 35 cm), and why is not known yet. So both sides are looked at, and each is made up for by itself.
 
 How a placement is measured: closing pushes the cube against the fixed finger, so along the closing direction the joints
 say exactly where the cube is. Across it the cube stays in the hand where it was taken, and the photo from before says
@@ -30,19 +31,20 @@ import numpy as np
 
 from . import things
 from .kinematics import FIXED_FACE_X, PAN_AXIS_X, Kinematics, Unreachable, grasp_point
-from .outline import ArmShape, hand_off
+from .outline import HALO_PX, ArmShape, hand_off
 from .safety import SafetyError, Surface
 from .self_cal import _photo
 from .skills import Robot, SkillError
 from .table import HALF_MM, MIDDLE_MM, smooth
 
-# where the open hand is held for the camera: (mm from the pan axis, bearing deg, lean deg), with about the lean things are taken with there
-HANDS = [(300, 32, 40), (300, 0, 45), (300, -32, 40), (345, -45, 45), (345, -15, 50), (345, 15, 50), (345, 45, 45), (385, 30, 55), (385, 0, 55), (385, -30, 55), (410, -20, 60), (410, 20, 60)]
+# where the open hand is held for the camera: (mm from the pan axis, bearing deg, lean deg), with about the lean things are taken with there. Not straight ahead and not a little to the left: there
+# the wrist camera and its cable are between the overhead camera and the finger (on the authors' arm)
+HANDS = [(300, -45, 40), (300, -27, 40), (300, -12, 45), (345, -14, 50), (345, -30, 50), (345, -47, 45), (385, -38, 55), (385, -20, 55), (410, -14, 60), (410, -28, 60),
+         (385, 50, 55), (385, 58, 55), (345, 60, 45), (345, 51, 45), (300, 55, 40), (300, 62, 40)]
 HAND_MM, OPEN_MM, LYING_MM = 30.0, 30.0, 45.0        # mm: how high above the desk, how far open, and how tall something forgotten on the desk may be
-SEEN, FEWEST = 0.5, 6           # a picture counts if this share of the hand's outline lies on edges; that many pictures are needed
+SEEN, FEWEST, A_SIDE = 0.7, 6, 2                    # a picture counts if outline.hand_off matches this well; so many are needed, and so many on either side to tell left from right
 TAKES_OVER = 5.0                # mm: beyond the upright hand's reach, over this distance, the correction comes in
 STRANGE = 20.0                  # mm: a hand farther than this from where the joints put it means something else is wrong
-
 # where to touch: (mm from the pan axis, bearing deg). The hand leans TOUCH_LEAN every time. Leaning, it is not the middle of the fingertip that touches first but
 # its lower edge, and how much lower that is depends on the fingers. So the first three are near the arm, where the height of the desk is known already
 TOUCHES = [(252, -36), (252, 36), (255, 5), (320, -8), (345, 42), (390, 18), (390, -20), (345, -42)]
@@ -135,16 +137,17 @@ def _clear_of(keep_away, radius, bearing):
                  if keep_away is None or min(np.hypot(*(spot(r, b) - keep_away)) for r in (radius, radius - 50)) > 75.0), bearing)
 
 
-def collect_hands(robot: Robot, keep_away=None, say=print, plan=HANDS) -> list[dict]:
-    """Hold the open hand low over the desk at these places and look for it in the overhead picture. keep_away: where the cube stands. Returns one record per picture, see outline.hand_off."""
-    out, local = [], grasp_point(OPEN_MM)
-    shape = ArmShape(robot.cam.size)
+def collect_hands(robot: Robot, keep_away=None, say=print, plan=HANDS, folder=None) -> list[dict]:
+    """Hold the open hand low over the desk at these places and look for it in the overhead picture. keep_away: where the cube stands. folder: keep the pictures there. Returns one record per
+    picture, see outline.hand_off."""
+    out, local, halo = [], grasp_point(OPEN_MM), []
+    shape = ArmShape((2 * robot.cam.size[0], 2 * robot.cam.size[1]))
     try:
         robot.arm.grip(robot.gripper.pct(OPEN_MM))
         for radius, bearing, lean in plan:
             cool(robot, say)
-            at = spot(radius, _clear_of(keep_away, radius, bearing))
-            found = robot._posture(at, HAND_MM, local, [], float(lean), OPEN_MM)
+            bearing = _clear_of(keep_away, radius, bearing)
+            found = robot._posture(spot(radius, bearing), HAND_MM, local, [], float(lean), OPEN_MM)
             if not found:
                 say(f"  skipping {radius} mm / {bearing:+d} deg: the hand does not get there")
                 continue
@@ -160,50 +163,57 @@ def collect_hands(robot: Robot, keep_away=None, say=print, plan=HANDS) -> list[d
             if view is None:
                 say(f"  skipping {radius} mm / {bearing:+d} deg: " + ("it touched something" if touched else "the arm did not come to rest"))
                 continue
-            one = {**hand_off(shape, *view, robot.table), "lean": float(lean), "joints_deg": np.round(view[1], 3).tolist()}
+            one = {**hand_off(shape, *view, robot.table, float(np.median(halo)) if halo else HALO_PX), "lean": float(lean), "joints_deg": np.round(view[1], 3).tolist(), "grip_deg": round(float(view[2]), 2)}
+            if folder:
+                folder.mkdir(exist_ok=True)
+                cv2.imwrite(str(folder / f"{len(out):02d}.jpg"), view[0], [cv2.IMWRITE_JPEG_QUALITY, 95])
             out.append(one)
-            (_, turned), (far, _) = short(robot.cam, one)
-            say(f"  hand at {radius} mm / {turned:+.0f} deg: really {abs(far):.0f} mm {'nearer' if far > 0 else 'farther'}" + ("" if one["match"] > SEEN else " (not seen clearly, does not count)"))
+            if one["match"] > SEEN and one["halo"] is not None:
+                halo.append(one["halo"])                                      # on the left only one side of the finger may be in view: how much thicker than the model it looks is known from the right
+            far = short(robot.table, one)[1][0]
+            say(f"  hand at {radius} mm / {bearing:+d} deg: " + (f"in the photo {abs(far):.0f} mm {'nearer' if far > 0 else 'farther'} than by the joints" if one["match"] > SEEN else "the finger is not seen clearly, does not count"))
     finally:
         shape.close()
     robot.ready()
     return out
 
 
-def short(camera, hand: dict) -> tuple[np.ndarray, np.ndarray]:
-    """One record of collect_hands: ((distance from the pan axis mm, bearing deg) by the joints, (mm the hand is short of that, mm it is off to the right of it)), the photo as corrected so far."""
-    joints, photo = np.array(hand["joints_mm"]), camera.to_robot(camera.to_table([hand["px"]], hand["high_mm"])[0], reaching=False)
-    far, bearing = np.hypot(joints[0] - PAN_AXIS_X, joints[1]), np.arctan2(joints[1], joints[0] - PAN_AXIS_X)
+def short(table, hand: dict) -> tuple[np.ndarray, np.ndarray]:
+    """One record of collect_hands: ((distance from the pan axis mm, bearing deg) by the joints, (mm the hand is short of that, mm it is off to the right of it)) in the photo as corrected so far."""
+    x, y, z = hand["joints_mm"]
+    photo = table.camera.to_robot(table.camera.to_table([hand["px"]], z - Surface(table.surface, table.far_surface).z(x, y))[0], reaching=False)
+    bearing = np.arctan2(y, x - PAN_AXIS_X)
     c, s = np.cos(bearing), np.sin(bearing)
-    return np.array([far, np.degrees(bearing)]), np.array([[c, s], [-s, c]]) @ (joints - photo)
+    return np.array([np.hypot(x - PAN_AXIS_X, y), np.degrees(bearing)]), np.array([[c, s], [-s, c]]) @ ([x, y] - photo)
 
 
-def fit_hands(camera, hands: list[dict], upright: float = 280.0) -> tuple[list[list[float]], np.ndarray]:
-    """(table.TableCamera.reach, what is left of each picture that counts, mm). Beyond upright, where the leaning hand takes over, a straight line over the distance; before, nothing."""
+def fit_hands(table, hands: list[dict], upright: float = 280.0) -> tuple[np.ndarray, np.ndarray, str]:
+    """(table.TableCamera.reach, what is left of each picture that counts (mm), what a person should know). Beyond upright, where the leaning hand takes over; before, nothing."""
     seen = [h for h in hands if h["match"] > SEEN]
     if len(seen) < FEWEST:
-        raise SkillError("unclear", f"the leaning hand was seen clearly in only {len(seen)} of {len(hands)} pictures, {FEWEST} are needed: is the green mat under all of the reach, and is it bright enough?")
-    at, off = (np.array(v) for v in zip(*(short(camera, h) for h in seen)))
-    r = at[:, 0]
-    a, weight = np.c_[np.ones(len(r)), (r - 350.0) / 50.0], np.ones(len(r))
+        raise SkillError("unclear", f"the finger was seen clearly in only {len(seen)} of {len(hands)} pictures, {FEWEST} are needed: is the green mat under all of the reach, and is it bright enough?")
+    at, off = (np.array(v) for v in zip(*(short(table, h) for h in seen)))
+    a, weight = np.c_[np.ones(len(at)), at[:, 1] / 45.0, (at[:, 0] - 350.0) / 50.0], np.ones(len(at))
     for _ in range(20):                                         # a picture that disagrees with the rest hardly counts
         s = np.sqrt(weight)[:, None]
-        x = np.linalg.lstsq(np.vstack([a * s, np.diag([1 / 20.0, 1 / 2.0])]), np.vstack([off * s, np.zeros((2, 2))]), rcond=None)[0]        # the line may slope a few mm per 50 mm, no more
+        x = np.linalg.lstsq(np.vstack([a * s, np.diag([1 / 20.0, 1 / 6.0, 1 / 1.5])]), np.vstack([off * s, np.zeros((3, 2))]), rcond=None)[0]        # roughly how big each may be, mm
         left = np.hypot(*(off - a @ x).T)
         weight = 1 / (1 + (left / 2.0)**2)
-    line = lambda r: np.array([1.0, (r - 350.0) / 50.0]) @ x
-    ends = np.array([upright + max(TAKES_OVER, -2.0 * line(upright)[0]), 430.0])            # should the hand be too far out instead, more slowly, or two places in the photo would become one
-    more = np.array([line(r) for r in ends])
-    if np.abs(more).max() > STRANGE:
-        raise SkillError("odd", f"the hand would be up to {np.abs(more).max():.0f} mm from where the joints put it. Something else is wrong: did the camera or the base get bumped? Calibrate near the arm first, then this again")
-    return [[float(upright), 0.0, 0.0], *([float(e), *np.round(v, 2).tolist()] for e, v in zip(ends, more))], left
+    sides = [int((side * at[:, 1] > 10).sum()) for side in (1, -1)]
+    note = "" if min(sides) >= A_SIDE else f"the finger was seen only {sides[0]} times on the left and {sides[1]} on the right: on the side with fewer, things far out may be missed by a few mm more"
+    corners = np.array([[1.0, b / 45.0, (r - 350.0) / 50.0] for b in (-60, 0, 60) for r in (upright, 430.0)]) @ x
+    if np.abs(corners).max() > STRANGE:
+        raise SkillError("odd", f"the hand would be up to {np.abs(corners).max():.0f} mm from where the joints put it. Something else is wrong: did the camera or the base get bumped? Calibrate near the arm first, then this again")
+    over = max(TAKES_OVER, -2.0 * corners[:, 0].min())          # should the hand be too far out instead: more slowly, or two places in the photo would become one
+    return np.round([[upright, over, 0.0], *x.T], 2), left, note
 
 
 def use_hands(table, hands: list[dict], upright: float = 280.0) -> dict:
     """Put what the camera saw of the hand into the table. Returns what to say about it."""
-    reach, left = fit_hands(table.camera, hands, upright)
-    table.camera.reach = np.array(reach)
-    return {"pictures": len(left), "short_mm": [round(float(v), 1) for v in table.camera.reach[1:, 1]], "left_mm": [round(float(left.mean()), 1), round(float(left.max()), 1)]}
+    table.camera.reach, left, note = fit_hands(table, hands, upright)
+    there = lambda b: round(float(table.camera._more(350.0, np.radians(b))[0]), 1)
+    return {"pictures": len(left), "of": len(hands), "short_mm": {"right": there(-35), "ahead": there(0), "left": there(35)}, "left_mm": [round(float(left.mean()), 1), round(float(left.max()), 1)],
+            **({"note": note} if note else {})}
 
 
 # ---- how high the desk is out there ----
@@ -360,7 +370,7 @@ def apply(table, limits_deg, touches, places, hands=(), upright: float = 280.0) 
     """Put what was measured into the table and say how good it is. The correction of the photo is used only if it clearly helps: if the near calibration already carries on
     well to far out, it stays as it is. What is then still missing between photo and hand is made up for by reaching farther; that again counts a little in how the cube travelled, so twice."""
     (height, left), said = fit_height(touches), None
-    table.camera.warp = table.camera.reach = None
+    table.camera.warp, table.camera.reach, table.far_surface = None, None, height
     for _ in range(2 if hands else 1):
         table.camera.warp = None
         found = fit_places(places, limits_deg, table.zero, Surface(table.surface, height), table.camera)
@@ -371,7 +381,6 @@ def apply(table, limits_deg, touches, places, hands=(), upright: float = 280.0) 
         table.camera.warp = warp if helps else None
         if hands:
             said = use_hands(table, hands, upright)
-    table.far_surface = height
     table.report["far"] = {**found, "corrected": bool(helps), "height_mm": height, "touch_left_mm": [round(float(np.abs(left).mean()), 1), round(float(np.abs(left).max()), 1)],
                            **({"hand": said} if said else {})}
     return table.report["far"]

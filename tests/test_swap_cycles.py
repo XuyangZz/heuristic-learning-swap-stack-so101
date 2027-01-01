@@ -68,12 +68,13 @@ def test_drags_the_box_to_a_good_place_with_the_bar_as_a_handle(desk, box, sides
     """Slots far off and far away are dragged back too. The bar stays in its slot throughout."""
     world, robot, task = desk(box, "right", [], sides)
     hand = Keeper(robot, task)
-    for _ in range(2):                                  # if the usual wrist side cannot reach, first turn it a bit with the other side, then switch back and drag again
+    for drags in range(3):                              # if the usual wrist side cannot reach, first turn it a bit with the other side, then switch back and drag again
         view = hand.look()[1]
-        if hand.awkward(view):
-            hand.drag(view)
-            assert world.seated_in() == "right"
-    assert not hand.awkward(hand.look()[1])
+        if not hand.awkward(view):                      # the look that says so counts; the next one may put it half a degree to the other side of the limit
+            break
+        assert drags < 2, view
+        hand.drag(view)
+        assert world.seated_in() == "right"
 
 
 @pytest.mark.parametrize("once", [True, False])

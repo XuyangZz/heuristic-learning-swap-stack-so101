@@ -14,11 +14,11 @@ cut from 3 are the first five tries with the flat ring and the way to the tall o
 
 ## Results
 
-| Task | Scored on the real arm | Rehearsal on the real arm, not scored<br>(31 December 2026, commit `d0d4b04`) | Simulation, 10 random layouts<br>(commit `68b4420`) |
+| Task | Scored on the real arm | Rehearsal on the real arm, not scored<br>([all twelve runs](docs/results.md#rehearsal-on-the-real-arm-not-scored), to 1 January 2027) | Simulation, 10 random layouts<br>(commit `66d8996`) |
 |---|---|---|---|
 | **1 · `cube_plate`**<br>cube into the plate | not yet | near: done, 3 mm from the plate's middle<br>both things 38 cm out: done, 5 mm | 10 of 10 |
-| **2 · `slot_swap`**<br>bar into the other slot | **9 of 10**<br>v1.1, commit `aeb873e`, box near the arm | near: done<br>41 cm out and lying crosswise: **failed**, it stopped and asked for a person | 10 of 10 |
-| **3 · `ring_stack`**<br>two rings onto a post | not yet | near: done, the flat ring at the sixth try<br>far out: not run | 10 of 10 |
+| **2 · `slot_swap`**<br>bar into the other slot | **9 of 10**<br>v1.1, commit `aeb873e`, box near the arm | near: done<br>33 and 39 cm out: done<br>40 to 41 cm out: **failed** three times, and said so | 10 of 10 |
+| **3 · `ring_stack`**<br>two rings onto a post | not yet | near: done, then **failed**, then done<br>all three things 38 to 41 cm out: done | 10 of 10 |
 
 **What counts as done** was written down before the first trial. Task 1: the middle of the cube is within 35 mm of the middle of the
 plate. Task 2: the bar stands fully down in the other slot, the box flat on the desk. Task 3: both rings are fully down on the
@@ -32,8 +32,8 @@ reach, whether or not the program manages it there. Still to come: tasks 1 and 3
 reach.
 
 **Our layouts** cover everything the arm reaches and the camera sees, near and far, at all angles. These are the thirty that this
-version ran in simulation ([1](results/20261231_135545_cube_plate/report.md), [2](results/20261231_135548_slot_swap/report.md),
-[3](results/20261231_135551_ring_stack/report.md)), each task ten of ten, and ten of ten again under harder conditions (weights and friction at random, the photo
+version ran in simulation ([1](results/20270101_090150_cube_plate/report.md), [2](results/20270101_090154_slot_swap/report.md),
+[3](results/20270101_090200_ring_stack/report.md)), each task ten of ten, and ten, ten and nine of ten under harder conditions (weights and friction at random, the photo
 2.5 mm off, a gripper that tires, a base that gives, sticky joints). The rehearsal shows why that does not replace the real arm.
 
 ![Ten layouts for each task](docs/layouts.jpg)
@@ -316,8 +316,8 @@ run folder.
 ### Reaching farther (optional)
 
 With the hand upright the programs stop 25 to 28 cm from the arm. Leaning out, it gets to 41 cm: task 1 then picks up and puts down
-out there, tasks 2 and 3 first bring nearer what stands too far and then work as usual. **In this version that is not reliable on the
-real arm yet, see [Known gaps](#known-gaps). If you stay near the arm, skip this part.**
+out there, tasks 2 and 3 first bring nearer what stands too far and then work as usual. On the real arm each task has worked
+out there once or twice so far, see [Known gaps](#known-gaps). If you stay near the arm, skip this part.
 
 1. **Clamp the base to the desk.** Stretched out, the arm's own weight tips a base that merely stands there. Clamp and cables must stay within
    9 cm to either side of the base's middle, and below 5 cm where they stick out: the hand now works there too.
@@ -330,7 +330,7 @@ real arm yet, see [Known gaps](#known-gaps). If you stay near the arm, skip this
    wrist_checked: true
    ```
 4. **Calibrate out there**, after everything else, and again after every new self-calibration or `calibrate.py arm`. Leave only the cube
-   on the desk, front left, and [clear everything inside the red line](docs/far_cal_layout.jpg). First the open hand poses at twelve places for the
+   on the desk, front left, and [clear everything inside the red line](docs/far_cal_layout.jpg). First the open hand poses at sixteen places for the
    overhead camera, then it touches the desk lightly at eight, then it puts the cube down at twenty-one. If a servo gets warm, the arm folds up, waits some
    minutes and **goes on by itself**: keep your hands away. It worked if the last line begins with `passed`.
 
@@ -338,7 +338,7 @@ real arm yet, see [Known gaps](#known-gaps). If you stay near the arm, skip this
    uv run python tools/calibrate.py far   # about 13 minutes, starts at once
    ```
 
-   `--hand` repeats only the poses for the camera, 2 minutes and without the cube, on top of an earlier complete calibration.
+   `--hand` repeats only the poses for the camera: 2 minutes with an empty desk, on top of an earlier complete calibration.
 
 ### 9. Shut down
 
@@ -410,7 +410,7 @@ weights.
 
 - **Zero-shot on the real arm: 9 of 10**, task 2, the first real batch of the frozen version v1.1. That code had been changed on the real arm for
   a week before it was frozen; it is not a program that had never seen one.
-- **Changed after feedback from the real arm: seven rounds** since v1 was frozen on 30 December 2026
+- **Changed after feedback from the real arm: twelve rounds** since v1 was frozen on 30 December 2026
   ([what each was](docs/results.md#rounds-of-changes-after-feedback-from-the-real-arm)).
 
 **Some of the steps**
@@ -421,13 +421,14 @@ weights.
 | **Real arm, task 2.** The elbow sticks more than the simulator thought. With that put in, the old version managed only 23 of 49 in simulation | Near the box the elbow stays still; the wrist camera looks before the bar goes in | 416 of 416 in simulation, then 30 round trips in a row on the arm |
 | **Real arm, task 3.** The film showed the arm pressing on a stuck ring until its own base lifted | Do not press. Open the fingers a little, let the ring drop, close on nothing to check | On at the first try, in simulation: 76 of 98 became 97 of 100 |
 | **Real arm, stretched out.** The hand shook 4 to 9 mm, then lashed out at 830 mm/s | The joints are much stickier out there. That went into the simulator, and the far motion was rewritten | The same evening on the arm: 188 mm/s at most with the cube in the hand, shaking mostly under 3 mm |
+| **Real arm, leaning far out.** The fingers slid off a ring seven times in a row and pushed it away; the simulator had never shown that | The simulated fingers were flat plates. They got the real, rounded shape, and the hand now aims beyond the middle of a thing | Done on the arm an hour later. In simulation, far rings: 20 of 20 instead of 10 |
 | **Real arm, self-calibration.** 0.4 mm off in simulation, 3.5 mm on the arm | More poses close to the desk; from high up small faults grow on the way down | 2.1 and 2.2 mm |
 | **Simulation, task 2.** A box lying crosswise fell over while it was dragged, and that was called done | Turn the box first. After dragging, only a bar the hand has felt counts | 24 of 24 crosswise boxes, nothing wrongly called done |
 
 **What the simulator did not know** and was taught afterwards: how sticky the joints are, most of all with the arm stretched out; that the base
 lifts when the hand presses; that photo and hand disagree by a few millimetres; that the gripper loses most of its force after 1.7
-seconds. What it still does not know: that our whole arm leans a little to one side, which no joint shows, and
-that seen from above the wrist camera's mount can hide the fingers.
+seconds; that fingers are round and stepped, not flat plates; that the wrist camera's mount hides them from above. What it still does not know: that our whole arm leans a little to
+one side, which no joint shows.
 
 The longer record, with the test limits that were loosened, is [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 
@@ -443,10 +444,8 @@ Sonnet 5.6), Google Antigravity part of task 3. A person sets the goals, places 
 ## Known gaps
 
 - **Tasks 1 and 3 have no scored trials yet**, and the ten of task 2 were all near the arm.
-- **Beyond 28 cm this version is not reliable on the real arm: leave `far_mm` out for now.** Out there the hand stops 6 to 9 mm short of what it was sent to, about 2 % of the
-  distance; that is why task 2 failed far out in the rehearsal. `calibrate.py far` now lets the arm look at its own leaning hand to measure this. But the first time on the real arm the
-  wrist camera's mount hid the fingers in half of the pictures, the program took the edge of the mount for them, and it still said `passed`. That is being changed.
-- **The wrist camera calibration (step 7) was rewritten** after it had failed on the arm. It has run there once since and passed; the tasks have not been run with it yet.
+- **Far out each task has worked on the real arm only once or twice**, and the program was changed in between: task 1 at 38 cm, task 2 at 33 and 39 cm, task 3 with all three things at 38
+  to 41 cm. Task 2 failed three times at 40 to 41 cm and has not worked beyond 39 cm yet. That is no success rate; the scored trials will give one.
 - **Only one arm so far, ours.** Drivers, calibration and tasks have not been tried on another SO-101, with other cameras or other light.
 - **A ring that was just set down can be missed** when it is gripped again: it slides a few millimetres as the fingers open.
 - **After a calibration with the sheet** a correct stack of rings is often read as "wrong order". The arm's own calibration does not have this problem nearly
