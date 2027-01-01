@@ -477,6 +477,64 @@ def draw(shape: ArmShape, shots: Shots, i: int, fit: Fit) -> np.ndarray:
     return out
 
 
+def _matcher(image, p, n):
+    """match(blur) is a function of (right px, down px, turned deg) that says which share of the outline p (outward directions n), moved by that much, lies on an edge between arm and mat."""
+    green, middle, (h, w) = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[..., 1].astype(np.float32), p.mean(0), image.shape[:2]
+
+    def match(blur):
+        soft = cv2.GaussianBlur(green, (0, 0), blur)
+        gx, gy = (cv2.Sobel(soft, cv2.CV_32F, *d, ksize=3) / 8 for d in ((1, 0), (0, 1)))
+
+        def share(v):
+            a = np.radians(v[2])
+            m = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+            q, k = np.round((p - middle) @ m.T + middle + v[:2]).astype(int), n @ m.T
+            ok = (q >= 0).all(1) & (q[:, 0] < w) & (q[:, 1] < h)
+            fall = -(gx[q[ok, 1], q[ok, 0]] * k[ok, 0] + gy[q[ok, 1], q[ok, 0]] * k[ok, 1])
+            return float(np.clip(fall * blur / EDGE * 2.0, 0, 1).sum() / len(p))
+
+        return share
+
+    return match
+
+
+# ---- where is the hand really? ----
+HAND_PX, HAND_FAR_PX, HAND_TURN = 75.0, 16, 1.5            # how much of the hand is looked at, around the fingertip; how far off it is searched for (px); and how crooked (deg)
+
+
+def hand_off(shape: ArmShape, image, joints_deg, grip_deg: float, table: Table) -> dict:
+    """The outline of the hand is drawn where the joints put it and moved until it lies on the edges in the picture. Returns where the fingertip is by the joints ("joints_mm", "high_mm" above the
+    desk) and in the picture ("px"), and "match": share of the outline then on an edge. far_cal.short compares the two.
+
+    The joints do not show that links are a little shorter than the model's or that parts give. Near the arm, hand upright, the zeros of the joints make up for that; a hand leaning far out was
+    5 to 9 mm short of where they said (real arm, 31 December 2026). Only the camera can tell: a cube that is carried from place to place is taken and put down equally short."""
+    g, size = Guess.of(table), image.shape[1::-1]
+    X, n, part = shape.outline(np.r_[np.asarray(joints_deg, float), grip_deg] + np.r_[g.zeros, 0.0], g.R, g.t, g.lens[0], step=1)
+    hand = shape.data.body("gripper")
+    at = project((g.R @ (hand.xpos * 1000 + hand.xmat.reshape(3, 3) @ np.array(TIP)) + g.t)[None], g.lens)[0]
+    p = project(X, g.lens)
+    n = project(X + np.c_[n, np.zeros(len(n))] * X[:, 2:] / 640.0, g.lens) - p
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    keep = shape.moves[part, 4] & (np.linalg.norm(p - at, axis=1) < HAND_PX) & (p > 20).all(1) & (p < np.array(size) - 20).all(1)
+    shape.pose(np.r_[np.asarray(joints_deg, float) + table.zero, grip_deg])                     # in the arm's own coordinates; above, the base joint counts as having no zero error
+    tip = hand.xpos * 1000 + hand.xmat.reshape(3, 3) @ np.array(TIP)
+    found = {"joints_mm": np.round(tip[:2], 2).tolist(), "high_mm": round(float(tip[2] - np.dot(table.surface, [1.0, *tip[:2]])), 2), "px": np.round(at, 2).tolist(), "match": 0.0}
+    if keep.sum() < 40:
+        return found
+    match, middle, reach = _matcher(image, p[keep], n[keep]), p[keep].mean(0), range(-HAND_FAR_PX, HAND_FAR_PX + 1, 2)
+    coarse, fine = match(2.5), match(1.2)
+    best = max(((x, y, 0.0) for x in reach for y in reach), key=coarse)
+    for step, share in ((1.0, coarse), (0.5, fine)):
+        for _ in range(12):
+            new = max([best, *((best[0] + x * step, best[1] + y * step, float(np.clip(best[2] + t * step, -HAND_TURN, HAND_TURN))) for x in (-1, 0, 1) for y in (-1, 0, 1) for t in (-1, 0, 1))], key=share)
+            if new == best:
+                break
+            best = new
+    turn = np.radians(best[2])
+    there = middle + best[:2] + np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]]) @ (at - middle)
+    return {**found, "px": np.round(there, 2).tolist(), "match": round(fine(best), 2)}
+
+
 # ---- is a calibration still right? ----
 # The outline lies further than this from where it should: something moved. On real photos (the authors' arm, 18 pictures) an
 # untouched camera gave 1 to 4 px and one knocked by 10 px gave 8 to 12. A calibration made with the flat sheet is right on
@@ -502,24 +560,7 @@ def moved(image, joints_deg, grip_deg: float, table: Table) -> dict:
     p, n = p[keep], n[keep]
     if len(p) < 30:
         return {"moved": False, "px": 0.0, "mm": 0.0, "match": 0.0, "before": 0.0, "clear": False}
-    green = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[..., 1].astype(np.float32)
-    middle = p.mean(0)
-
-    def match(blur):
-        """Share of the outline on an edge between arm and mat, as a function of (right px, down px, turned deg)."""
-        soft = cv2.GaussianBlur(green, (0, 0), blur)
-        gx, gy = (cv2.Sobel(soft, cv2.CV_32F, *d, ksize=3) / 8 for d in ((1, 0), (0, 1)))
-
-        def share(v):
-            a = np.radians(v[2])
-            m = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-            q, k = np.round((p - middle) @ m.T + middle + v[:2]).astype(int), n @ m.T
-            ok = (q >= 0).all(1) & (q[:, 0] < w) & (q[:, 1] < h)
-            fall = -(gx[q[ok, 1], q[ok, 0]] * k[ok, 0] + gy[q[ok, 1], q[ok, 0]] * k[ok, 1])
-            return float(np.clip(fall * blur / EDGE * 2.0, 0, 1).sum() / len(p))
-
-        return share
-
+    match, middle = _matcher(image, p, n), p.mean(0)
     coarse, fine = match(5.0), match(1.5)
     tries = [(x, y, t) for t in np.arange(-9, 9.1, 3.0) for x in range(-160, 161, 8) for y in range(-160, 161, 8)]
     best = max([(0.0, 0.0, 0.0), *tries], key=coarse)

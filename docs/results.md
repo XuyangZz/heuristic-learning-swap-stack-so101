@@ -31,7 +31,7 @@ program or the way of drawing changed before their turn came.
 | Task 1 | near | done in 29 s, 3 mm from the plate's middle |
 | Task 1 | cube and plate 38 cm out | done in 33 s, 5 mm from the middle |
 | Task 2 | 24 cm out, a little too far for the upright hand | done in 44 s: it dragged the box nearer first, then swapped |
-| Task 2 | 41 cm out, lying crosswise | **failed.** In the photo both slots looked equally white, and it tried the wrong one first. Then the leaning hand ended about 5 mm short and twisted the box away, and pushing it round moved it to 44 cm, out of reach. It stopped and asked for a person, and did not claim success |
+| Task 2 | 41 cm out, lying crosswise | **failed.** In the photo it could not tell which slot the bar was in. The one it tried was right, but leaning that far out the hand ends about 1 cm short of where the joints say, and the fingers closed in the empty slot beside it. The next grips held only a corner or slipped off, and the box ended up 44 cm away, out of reach. It stopped and asked for a person, and did not claim success |
 | Task 3 | near | done in 220 s. The flat ring took six tries. It was on the post at the first one already, but the wrist camera's calibration was about 7 mm off sideways, so the program believed it beside the post and took it off again. Each try pushed the post outwards, 3 cm in all. The tall ring went on at once |
 | Task 3 | far out | not run |
 
@@ -67,7 +67,9 @@ which slot was empty, and asked) and 24 of 24.
 
 **The far part of the desk** (`tools/calibrate.py far`). On the morning of 31 December it broke off at the 8th of 21 places: the hand shook and lashed
 out. With the far motion rewritten it went through to the end the same evening: 20 places measured, up to 41 cm out. Photo and hand agreed to 2.2 mm on
-average, 4.2 at most, so there was nothing to correct.
+average, 4.2 at most. That was misleading: beyond 29 cm the leaning hand ends 6 to 11 mm short of where the joints say, but a cube that is picked up short is
+put down short as well. The outline of the hand, laid over eight photos, showed it. The calibration now begins with twelve poses of the open hand under the
+overhead camera. Not run on the arm again yet.
 
 **The wrist camera** (`tools/calibrate_wrist.py`). In the rehearsal it was refused twice: the pictures disagreed by 4.4 and 6.1 pixels, and 4 was the
 limit. The old way believed the joints and put their error into the lens. But two things no joint shows: our arm leans sideways by about 2°, and where
@@ -82,8 +84,10 @@ little and, from `47f24f2` on, joints as sticky as recorded on our arm.
 
 | Code | Conditions | Task 1 | Task 2 | Task 3 |
 |---|---|---|---|---|
-| **this version**, `7747e3e` (later commits only change documents) | the thirty layouts in the README, plain | 10 of 10 | 10 of 10 | 10 of 10 |
+| **this version**, `68b4420` (later commits only change documents) | the thirty layouts in the README, plain | 10 of 10 | 10 of 10 | 10 of 10 |
 | | the same, harder | 10 of 10 | 10 of 10 | 10 of 10 |
+| | sixteen far layouts, with an arm that falls short out there as ours does (`sim.anywhere --arm real`) | | 16 of 16 | 16 of 16 |
+| `7747e3e` | the same sixteen | | **15 of 16** | **10 of 16** |
 | `aca96ee` | the same thirty, drawn for it; plain, then harder | 10 and 10 of 10 | 10 and 10 of 10 | 10 and 10 of 10 |
 | | the wrist camera drops out at random | | 20 of 20 | 20 of 20 |
 | | no wrist camera at all | | 60 of 60 | |
@@ -95,11 +99,11 @@ little and, from `47f24f2` on, joints as sticky as recorded on our arm.
 
 Task 1 with the photo 2.5 mm off: 239 of 240 other layouts. Where it failed, the program stopped and said so; once, in v2.2, both rings were on but the flat
 one sat askew, and the simulator does not count that. Each version also ran ten layouts per task before it was frozen; those records are in
-[results/](../results), and there, next to the plans of `aca96ee`, those of this version too (`sim_7747e3e.jsonl`, `sim_harder_7747e3e.jsonl`).
+[results/](../results), and there, next to the plans of `aca96ee`, those of this version too (`sim_68b4420.jsonl`, `sim_harder_68b4420.jsonl`).
 
 ## Rounds of changes after feedback from the real arm
 
-One round: the program runs on the arm, something goes wrong, and the code is changed. Counted since v1 was frozen on 30 December 2026; all six are from
+One round: the program runs on the arm, something goes wrong, and the code is changed. Counted since v1 was frozen on 30 December 2026; all seven are from
 the day after.
 
 | | What the arm showed | What was changed | Commit |
@@ -110,6 +114,7 @@ the day after.
 | 4 | Rehearsal: the wrist camera calibration was refused, 4.4 pixels where 4 is the limit | the hand really takes the heights and leans asked for | `2870175` |
 | 5 | Rehearsal: the far calibration broke off again; of 8 touches it noticed 5 | the moment of contact comes from two straight lines laid along the whole descent | `e8737fc`, `d0d4b04` |
 | 6 | Rehearsal: the wrist camera calibration was refused again, 6.1 pixels | the lens from the pictures alone, the mounting from the joints afterwards | `7747e3e` |
+| 7 | Rehearsal: task 2 failed 41 cm out, because the leaning hand ends 6 to 11 mm short there; a box only a little too far was turned for nothing | the far calibration first looks where the hand really is, and the program reaches that much farther; such a box is towed straight | `34c972b`, `68b4420` |
 
 ## What you can check, and what you cannot
 

@@ -2,7 +2,8 @@
 
   check   draw the arm's coordinate grid and the area the resting arm hides on the picture, for a person to check
   arm     the arm touches the desk and places the cube by itself to calibrate its zeros (about 4 min; it moves)
-  far     only with workspace.far_mm set, after arm: the same all over the farther reach, the hand leaning out (about 9 min; it moves)
+  far     only with workspace.far_mm set, after arm: the same all over the farther reach, the hand leaning out (about 11 min; it moves). First it holds its hand out
+          and looks where it really is; with --hand only that (about 2 min, no cube)
 """
 from __future__ import annotations
 
@@ -163,20 +164,25 @@ def arm(rig, task_name):
     print("passed, you can run the tasks" if c["after_mean_mm"] <= 3 and c["after_max_mm"] <= 6 else "error too large: check the raw data before running tasks", "| raw data", raw.name)
 
 
-def far(rig, task_name, anyway=False):
+def far(rig, task_name, anyway=False, hand=False):
+    """hand: only look again where the leaning hand really is, without the cube; the rest stays as measured."""
     from gso101.skills import Robot
     remote, info, limits, path = moving_arm(rig)
     if not info["real"]:                            # the simulated bench is clamped down
         rig["workspace"]["far_mm"] = rig["workspace"].get("far_mm") or 420.0
-        remote.scene((235, 70, 15), (560, -250))
+        remote.scene((560, 260, 0) if hand else (235, 70, 15), (560, -250))
     if (rig["workspace"].get("far_mm") or 0) < max(p[0] for p in far_cal.PLACES):
         raise SystemExit(f"this is for the farther reach: clamp the base down, then set workspace: far_mm: 420 in {LOCAL_RIG} (README, Reaching farther)")
     table, task = Table.load(path), load_yaml(f"config/tasks/{task_name}.yaml")
     if "correction" not in table.report:
         raise SystemExit("calibrate near the arm first: python tools/calibrate.py arm")
-    table.camera.warp = table.far_surface = None                    # an earlier one is measured afresh, not added to
-    name = task["goal"]["move"]
-    spec, robot, raw = task["objects"][name], Robot(remote, rig, limits, table), raw_file(rig, "far_cal")
+    if hand and ("far" not in table.report or table.camera.warp is not None):
+        raise SystemExit("the hand alone is not enough here, measure everything: python tools/calibrate.py far")
+    table.camera.reach = None                                       # an earlier one is measured afresh, not added to
+    if not hand:
+        table.camera.warp = table.far_surface = None
+    name = None if hand else task["goal"]["move"]
+    spec, robot, raw = task["objects"].get(name), Robot(remote, rig, limits, table), raw_file(rig, "far_hand" if hand else "far_cal")
     robot.start()
     try:
         scene, at, others = far_cal.in_the_way(robot, name, spec)
@@ -186,27 +192,37 @@ def far(rig, task_name, anyway=False):
                 cv2.polylines(img, [np.round(t.high_from[1]).astype(np.int32)], True, (0, 0, 255), 3, cv2.LINE_AA)
             cv2.imwrite(str(raw.with_suffix(".jpg")), img)
             what = "; ".join(f"one about {np.hypot(*(t.xy - [far_cal.PAN_AXIS_X, 0])) / 10:.0f} cm away, {abs(t.xy[1]) / 10:.0f} cm to the {'left' if t.xy[1] > 0 else 'right'}" for t in others)
-            print(f"besides the {name} there is something within reach: {what} (outlined in red in runs/{raw.with_suffix('.jpg').name})")
+            print(f"{f'besides the {name} ' if name else ''}there is something within reach: {what} (outlined in red in runs/{raw.with_suffix('.jpg').name})")
             if not anyway:
                 raise SystemExit("the hand goes over the whole area inside the orange line: take these away and run this again. If they are only marks on the desk, add --anyway")
-        print("step 1: the leaning hand touches the desk lightly, first near the arm, then far out.")
-        touches, places = far_cal.collect_touches(robot, at), []
+        print("step 1: the open hand leans out low over the desk and the overhead camera looks where it really is. It touches nothing.")
+        hands, touches, places = far_cal.collect_hands(robot, None if hand else at), [], []
         try:
-            far_cal.fit_height(touches)             # enough of them?
-            print("step 2: put the cube down all over the reach and look.")
-            far_cal.collect_places(robot, name, spec, out=places)
+            short = far_cal.use_hands(table, hands, rig["workspace"]["radius_mm"][1])
+            print(f"  the leaning hand is {short['short_mm'][0]:.0f} mm short at 30 cm and {short['short_mm'][1]:.0f} mm at 43 cm (single pictures differ from that by {short['left_mm'][0]} mm); from now on it reaches that much farther")
+            if not hand:
+                print("step 2: the leaning hand touches the desk lightly, first near the arm, then far out.")
+                touches = far_cal.collect_touches(robot, at)
+                far_cal.fit_height(touches)             # enough of them?
+                print("step 3: put the cube down all over the reach and look.")
+                far_cal.collect_places(robot, name, spec, out=places)
         finally:
-            raw.write_text(json.dumps({"touches": touches, "places": places}, indent=1))
-        result = far_cal.apply(table, limits, touches, places)
+            raw.write_text(json.dumps({"hands": hands, "touches": touches, "places": places}, indent=1))
+        if hand:
+            robot.rest()
+            result = {**table.report["far"], "hand": short}
+            table.report["far"] = result
+        else:
+            result = far_cal.apply(table, limits, touches, places, hands, rig["workspace"]["radius_mm"][1])
     except (SkillError, SafetyError, Unreachable, MotionFault) as exc:
         try:
             far_cal.put_away(robot)
         except (SkillError, SafetyError, Unreachable, MotionFault) as again:
             print(f"THE ARM IS STILL STRETCHED OUT ({again}). Do not leave it like that, the shoulder overheats: run  python -m gso101.service rest  or hold it and switch off the power")
         raise SystemExit(f"stopped: {exc}. The calibration is unchanged") from exc
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(result["hand"] if hand else result, ensure_ascii=False))
     before, after = result["before_mm"][0], result["after_mm"][0]
-    if (after if result["corrected"] else before) > GOOD_MM:
+    if not hand and (after if result["corrected"] else before) > GOOD_MM:
         raise SystemExit(f"error too large, the calibration is unchanged. Look at the raw data: {raw.name}")
     old = path.with_suffix(f".{datetime.now():%Y%m%d_%H%M%S}_before_far.json")
     shutil.copy2(path, old)
@@ -215,6 +231,8 @@ def far(rig, task_name, anyway=False):
     table.save(path)
     if not info["real"]:
         remote.scene((250, 80, 20), (235, -100))
+    if hand:
+        return print(f"passed | the old calibration is kept as {old.name}, raw data {raw.name}")
     print(f"passed: photo and arm {'differed by' if result['corrected'] else 'differ by only'} {before} mm on average"
           + (f", now {after} mm" if result["corrected"] else ", nothing to correct") + f" | the old calibration is kept as {old.name}, raw data {raw.name}")
 
@@ -224,10 +242,11 @@ def main():
     p.add_argument("what", choices=["check", "arm", "far"])
     p.add_argument("--task", default="cube_plate")
     p.add_argument("--anyway", action="store_true", help="far: go on although the picture shows something besides the cube (marks on the desk)")
+    p.add_argument("--hand", action="store_true", help="far: only look again where the leaning hand really is, about 2 min, without the cube; needs an earlier complete one")
     a = p.parse_args()
     rig = load_rig()
     try:
-        {"check": lambda: check(rig), "arm": lambda: arm(rig, a.task), "far": lambda: far(rig, a.task, a.anyway)}[a.what]()
+        {"check": lambda: check(rig), "arm": lambda: arm(rig, a.task), "far": lambda: far(rig, a.task, a.anyway, a.hand)}[a.what]()
     except CalibrationError as exc:
         raise SystemExit(f"calibration failed: {exc}")
     except (HardwareProblem, MissingSetting) as exc:

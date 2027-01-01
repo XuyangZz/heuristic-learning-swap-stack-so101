@@ -14,7 +14,7 @@ cut from 3 are the first five tries with the flat ring and the way to the tall o
 
 ## Results
 
-| Task | Scored on the real arm | Rehearsal on the real arm, not scored<br>(31 December 2026, commit `d0d4b04`) | Simulation, 10 random layouts<br>(commit `7747e3e`) |
+| Task | Scored on the real arm | Rehearsal on the real arm, not scored<br>(31 December 2026, commit `d0d4b04`) | Simulation, 10 random layouts<br>(commit `68b4420`) |
 |---|---|---|---|
 | **1 · `cube_plate`**<br>cube into the plate | not yet | near: done, 3 mm from the plate's middle<br>both things 38 cm out: done, 5 mm | 10 of 10 |
 | **2 · `slot_swap`**<br>bar into the other slot | **9 of 10**<br>v1.1, commit `aeb873e`, box near the arm | near: done<br>41 cm out and lying crosswise: **failed**, it stopped and asked for a person | 10 of 10 |
@@ -316,8 +316,8 @@ run folder.
 ### Reaching farther (optional)
 
 With the hand upright the programs stop 25 to 28 cm from the arm. Leaning out, it gets to 41 cm: task 1 then picks up and puts down
-out there, tasks 2 and 3 first bring nearer what stands too far and then work as usual. In this version that is less reliable than near the
-arm, see [Known gaps](#known-gaps).
+out there, tasks 2 and 3 first bring nearer what stands too far and then work as usual. On the real arm that is less tried than work near
+it, see [Known gaps](#known-gaps).
 
 1. **Clamp the base to the desk.** Stretched out, the arm's own weight tips a base that merely stands there. Clamp and cables must stay within
    9 cm to either side of the base's middle, and below 5 cm where they stick out: the hand now works there too.
@@ -330,12 +330,15 @@ arm, see [Known gaps](#known-gaps).
    wrist_checked: true
    ```
 4. **Calibrate out there**, after everything else, and again after every new self-calibration or `calibrate.py arm`. Leave only the cube
-   on the desk, front left, and [clear everything inside the red line](docs/far_cal_layout.jpg). If a servo gets warm, the arm folds up, waits some
+   on the desk, front left, and [clear everything inside the red line](docs/far_cal_layout.jpg). First the open hand poses at twelve places for the
+   overhead camera, then it touches the desk lightly at eight, then it puts the cube down at twenty-one. If a servo gets warm, the arm folds up, waits some
    minutes and **goes on by itself**: keep your hands away. It worked if the last line begins with `passed`.
 
    ```bash
-   uv run python tools/calibrate.py far   # about 12 minutes, starts at once
+   uv run python tools/calibrate.py far   # about 11 minutes, starts at once
    ```
+
+   `--hand` repeats only the poses for the camera, 2 minutes and without the cube, on top of an earlier complete calibration.
 
 ### 9. Shut down
 
@@ -407,7 +410,7 @@ weights.
 
 - **Zero-shot on the real arm: 9 of 10**, task 2, the first real batch of the frozen version v1.1. That code had been changed on the real arm for
   a week before it was frozen; it is not a program that had never seen one.
-- **Changed after feedback from the real arm: six rounds** since v1 was frozen on 30 December 2026
+- **Changed after feedback from the real arm: seven rounds** since v1 was frozen on 30 December 2026
   ([what each was](docs/results.md#rounds-of-changes-after-feedback-from-the-real-arm)).
 
 **Some of the steps**
@@ -439,8 +442,10 @@ Sonnet 5.6), Google Antigravity part of task 3. A person sets the goals, places 
 ## Known gaps
 
 - **Tasks 1 and 3 have no scored trials yet**, and the ten of task 2 were all near the arm.
-- **With the hand leaning, the arm ends up to 5 mm beside where the program thinks**, because the self-calibration has only seen the hand upright and
-  near. That is one reason why task 2 failed far out in the rehearsal. The cause is known; the fix is not in this version yet.
+- **Beyond 29 cm the leaning hand ends 6 to 11 mm short of where the joints say.** That is why task 2 failed far out in the rehearsal. The far
+  calibration had not noticed: a cube that is picked up short is put down short as well, so photo and hand agreed. Now it first looks with the overhead camera where
+  the hand really is. In simulation, with an arm that falls short like ours, that brings 16 of 16 far layouts of task 2 and 16 of 16 of task 3 (before: 15 and 10).
+  Not run on the arm again yet.
 - **The wrist camera calibration (step 7) had failed on the arm and was solved anew.** With the older one, about 7 mm off sideways, the program took a ring
   that was on the post for one beside it, and lifted it off again. On the pictures of that day the new one agrees with the overhead camera
   to 0.4 mm, the old way to 12 mm. Not run on the arm again yet.

@@ -28,6 +28,7 @@ from .vision import _clean, _silhouette, outline_points
 NEAR_FAR = (168.0, 220.0)       # with the box centre in this range of distance from the base axis (mm), a few mm of drift during swaps still leaves it reachable
 LEAST_TURN, MOST_TURN = 4.0, 48.0           # slot long side turned from "facing the base" towards the side the wrist has room for. Too little: wrist near its limit; too much: box so slanted it is hard to see and swap
 FAR_OUT = (250.0, 55.0)         # beyond this distance (mm) or direction (degrees) the box is not dragged by the upright hand but fetched by the leaning one
+SPARE = 10.0                    # when only one swap is wanted, drag it just far enough: to where it could stand this many mm farther in or out and still be swapped
 HOME = (197.0, 25.0)            # where to drag the box: distance (mm) and turn (degrees), leaving over 20 degrees and 20 mm to drift either way
 WIDEST = 45.0                   # keep the box within this many degrees left and right
 SWEEP = 42.0                    # at travel height the hand keeps at least this far (mm) from other things
@@ -228,6 +229,18 @@ class Keeper(Swapper):
                 if abs(near - view.yaw_deg) > 45:
                     yield np.array(xy), near + (180 if near < view.yaw_deg else -180)
 
+    def _nearest(self, view: BoxView, _side: int):
+        """Where the box could stand for this one swap, headed as it is, straight in or out from here: the least move first."""
+        r0, b = polar(view.xy_mm)
+        for r in sorted(np.arange(NEAR_FAR[0], FAR_OUT[0] + 1.0, 5.0), key=lambda r: abs(r - r0)):
+            try:
+                for d in (SPARE, 0.0, -SPARE):
+                    self.plan(replace(view, xy_mm=np.array(at(r + d, b))), other(view.bar))
+            except SkillError:
+                continue
+            if not self._in_a_bad_spot(view, np.array(at(r, b)), view.yaw_deg, 4.0):
+                yield np.array(at(r, b)), view.yaw_deg
+
     # ---- dragging the box ----
     def _handle(self, view: BoxView, side: int):
         """Grip only the bar, as a handle, with the wrist turned towards side. At the wrist limit it may be a few degrees off: closing the gripper turns the box with the fingers. Returns (grip point, closing direction, hover pose)."""
@@ -259,8 +272,9 @@ class Keeper(Swapper):
             path.append(q)
         return path
 
-    def drag(self, view: BoxView) -> dict:
+    def drag(self, view: BoxView, once: bool = False) -> dict:
         """The box is badly placed or has drifted far: grip the bar standing in it as a handle, without pulling it out, drag the box to the nearest good place and let go. A new photo is needed afterwards.
+        once: only one swap is wanted there, so drag it no farther than that needs and turn it only if it must be; else to where it also has room to drift.
         Beyond the upright hand it is fetched with the hand leaning, see fetch.py, if workspace.far_mm allows that."""
         if self.fetch.able() and self.far_out(view):
             return self._brought(view, self.fetch.bring(view))
@@ -268,13 +282,14 @@ class Keeper(Swapper):
             raise SkillError("unclear", view.note or "something is in the hand, cannot drag the box")
         geo, chosen, why = self.geo, None, "cannot reach the bar"
         self.foot = self.local - [0, 0, self.feel["above_mm"] + geo.slot[2]]           # plan with the usual grip first; after gripping use what it really is
-        for side in self.task["wrist_sides"]:
+        for places, side in [*((self._nearest, side) for side in self.task["wrist_sides"] if once), *((self._homes, side) for side in self.task["wrist_sides"])]:
             try:
                 way = self._handle(view, side)
+                low = self._keep_elbow(way[0], self.feel["above_mm"], way[1], way[2], self.wide)
             except Unreachable:
                 continue
-            low, why = self._keep_elbow(way[0], self.feel["above_mm"], way[1], way[2], self.wide), "no suitable free space nearby, or something is in the way"
-            for to, yaw in self._homes(view, side):
+            why = "no suitable free space nearby, or something is in the way"
+            for to, yaw in places(view, side):
                 try:
                     self.robot.env.check(np.vstack([low, *self._thin(low, self._tow(low, view, to, yaw))]), geo.bar[1])
                     chosen = way, to, yaw
@@ -288,7 +303,7 @@ class Keeper(Swapper):
         if not chosen:
             raise SkillError("out_of_reach", f"the slot box is at ({view.xy_mm[0]:.0f}, {view.xy_mm[1]:.0f}) mm and cannot be dragged back: {why}" + ("" if self.fetch.able() else ". To let the hand lean out farther see the README, Reaching farther"))
         way, to, yaw = chosen
-        self.say(f"holding the bar as a handle, dragging the box to ({to[0]:.0f}, {to[1]:.0f}), turning {yaw - view.yaw_deg:+.0f} degrees")
+        self.say(f"holding the bar as a handle, dragging the box to ({to[0]:.0f}, {to[1]:.0f})" + (f", turning {yaw - view.yaw_deg:+.0f} degrees" if abs(yaw - view.yaw_deg) >= 1 else ""))
         self._grasp(view, view.bar, way)
         q = self._calm()
         tip = self._tip(q)
