@@ -10,14 +10,14 @@ runs, no demonstrations were recorded, nothing was trained.
 
 *The real arm. **1**: a cube 38 cm away goes into the plate. **2**: the bar goes into the other slot, seen from the wrist camera.
 **3**: two rings go onto the post, also from the wrist. Number 2 is a scored trial. Numbers 1 and 3 are from an unscored rehearsal;
-the five tries before the flat ring went on are cut. Sped up 2 to 5 times.*
+cut from 3 are the five tries before the flat ring went on and the way to the tall ring. Sped up 2 to 5 times.*
 
 ## Results
 
 | Task | Scored on the real arm | Rehearsal on the real arm, not scored (31 December 2026) | Simulation, 10 random layouts |
 |---|---|---|---|
-| **1 · `cube_plate`**<br>cube into the plate | not yet | near: done, 3 mm from the plate's middle<br>38 cm out: done, 5 mm | 10 of 10 |
-| **2 · `slot_swap`**<br>bar into the other slot | **9 of 10**<br>version v1.1, box near the arm | near: done<br>37 cm out and lying crosswise: **failed**, it stopped and asked for a person | 10 of 10 |
+| **1 · `cube_plate`**<br>cube into the plate | not yet | near: done, 3 mm from the plate's middle<br>both things 38 cm out: done, 5 mm | 10 of 10 |
+| **2 · `slot_swap`**<br>bar into the other slot | **9 of 10**<br>version v1.1, box near the arm | near: done<br>41 cm out and lying crosswise: **failed**, it stopped and asked for a person | 10 of 10 |
 | **3 · `ring_stack`**<br>two rings onto a post | not yet | near: done, the flat ring at the sixth try<br>far out: not run | 10 of 10 |
 
 **What counts as done** was written down before the first trial. Task 1: the middle of the cube is within 35 mm of the middle of the
@@ -91,7 +91,7 @@ service, a simulated arm behind it:
 
 ```bash
 uv run python -m gso101.service run --sim          # terminal 1
-uv run python tools/calibrate.py arm               # terminal 2: the arm calibration, a few minutes
+uv run python tools/calibrate.py arm               # terminal 2: the arm calibration, about 8 minutes
 uv run python run.py --yes                         # terminal 2: the cube into the plate
 uv run python -m gso101.service stop
 ```
@@ -401,7 +401,7 @@ weights.
 | **Real arm, task 1.** Setting the cube down the hand stopped and slipped, and swept 10 mm aside on the way up | One continuous motion that adds beforehand what friction and weight take away | 41 s became 28 s, 4 mm off |
 | **Real arm, task 2.** The elbow sticks more than the simulator thought. With that put in, the old version managed 23 of 49 there too | Near the box the elbow stays still; the wrist camera looks before the bar goes in | 416 of 416 in simulation, then 30 round trips in a row on the arm |
 | **Real arm, task 3.** The film showed the arm pressing on a stuck ring until its own base lifted | Do not press. Open the fingers a little, let the ring drop, close on nothing to check | On at the first try, in simulation: 76 of 98 became 97 of 100 |
-| **Real arm, stretched out.** The hand shook 4 to 9 mm, then lashed out at 830 mm/s | The joints are much stickier out there. That went into the simulator, and the far motion was rewritten | The same evening on the arm: 188 mm/s at most, shaking mostly under 3 mm |
+| **Real arm, stretched out.** The hand shook 4 to 9 mm, then lashed out at 830 mm/s | The joints are much stickier out there. That went into the simulator, and the far motion was rewritten | The same evening on the arm: 188 mm/s at most with the cube in the hand, shaking mostly under 3 mm |
 | **Real arm, self-calibration.** 0.4 mm off in simulation, 3.5 mm on the arm | More poses close to the desk; from high up small faults grow on the way down | 2.1 and 2.2 mm |
 | **Simulation, task 2.** A box lying crosswise fell over while it was dragged, and that was called done | Turn the box first. After dragging, only a bar the hand has felt counts | 24 of 24 crosswise boxes, nothing wrongly called done |
 
