@@ -363,6 +363,14 @@ def test_catches_the_post_with_an_elbow_as_sticky_as_the_real_one(rings_bench, n
     assert on >= least, (on, state, seen)
 
 
+@pytest.mark.parametrize("name, real", [("flat", 22.3), ("tall", 17.5)])
+def test_the_simulated_gripper_reads_like_the_real_one(rings_bench, name, real):
+    """What the real gripper read while it held these rings (2027-01-01). With the flat pads of the original model it was 1 % more, so the fingers stood 1.5 mm wider."""
+    world, robot, hand = rings_bench()
+    hand.pick(name, hand.look()[1].rings[name])
+    assert abs(robot.arm.state()["measured"][5] - real) < 0.8
+
+
 @pytest.mark.parametrize("name", ["flat", "tall"])
 @pytest.mark.parametrize("back, held", [(0.6, True), (1.5, False)])
 def test_the_simulated_fingers_lose_a_ring_when_the_real_ones_do(rings_bench, monkeypatch, name, back, held):

@@ -21,6 +21,7 @@ from gso101.swap_keep import Keeper
 from gso101.table import TableCamera
 from gso101.wrist import WristCam
 from sim import anywhere, stack, swap
+from sim.world import fingers
 
 
 def holds(beyond: float, lean: float, tip: float, top: float) -> float:
@@ -138,8 +139,9 @@ def test_a_hand_that_leans_nearer_than_28_cm_is_short_as_well():
 
 
 # ---- the slot box ----
-def _box(place, high=0.0, tall=30.0):
-    """The hand of task 2 and a box far out. high: how much higher the hand really is out there than it reads; tall: how high the box really is, the program goes by 30 mm."""
+def _box(place, high=0.0, tall=30.0, slippery=None):
+    """The hand of task 2 and a box far out. high: how much higher the hand really is out there than it reads; tall: how high the box really is, the program goes by 30 mm; slippery: the friction between
+    fingers and box, else 0.5."""
     task = load_yaml("config/tasks/slot_swap.yaml")
     task["wrist_sides"] = [1, -1]
     geo = Slots.from_task(task)
@@ -147,6 +149,10 @@ def _box(place, high=0.0, tall=30.0):
     robot = anywhere.calibrated(robot, "real")
     robot.table.far_surface = [robot.table.far_surface[0] + high, robot.table.far_surface[1]]
     robot = Robot(robot.arm, robot.rig, joint_limits(NOMINAL_CALIBRATION, robot.rig["arm"]["plan_margin_deg"]), robot.table)
+    if slippery:
+        m = world.model
+        for g in [*fingers(m), *(i for i in range(m.ngeom) if m.body(m.geom_bodyid[i]).name in ("slots", "bar"))]:
+            m.geom_friction[g, 0] = slippery
     world.set_box(*place)
     said = []
     hand = Keeper(robot, task, said.append)
@@ -155,14 +161,15 @@ def _box(place, high=0.0, tall=30.0):
 
 
 TONIGHT = (376.1, -208.7, 32.0, "right")         # where the box stood on the real arm on 2027-01-01 when the fingers closed above the bar five times in a row
-OTHER_WAY = (376.1, -208.7, -92.0, "right")      # as far out, but turned the other way: here the box itself slips out of the fingers
+SLIPPED = (367.5, -236.7, 24.0, "left")          # and that morning, when the box itself was taken and slipped out from between them
+ON_ITS_DIAGONAL = (405.3, 133.4, 68.0, "right")  # turned so that the fingers would close on two opposite corners
 HANDS = pytest.mark.parametrize("high, tall", [(5.0, 28.0), (0.0, 30.0), (-3.0, 30.0)], ids=["hand too high and box lower", "as it reads", "hand too low"])
 
 
 def _bring(world, hand, tries: int) -> dict:
     """Up to so many goes, a new photo before each, like the run does it, until the box is clearly nearer; the bar must still be in its slot. What the last go came to."""
     away = lambda: float(np.hypot(world.box[0] - PAN_AXIS_X, world.box[1]))
-    before, done = away(), None
+    before, slot, done = away(), world.seated_in(), None
     for _ in range(tries):
         try:
             done = hand.fetch.bring(hand.look()[1])
@@ -170,7 +177,7 @@ def _bring(world, hand, tries: int) -> dict:
             assert exc.code == "missed", exc
         if away() < before - 40:
             break
-    assert done and away() < before - 40 and world.seated_in() == "right", (done, before, away())
+    assert done and away() < before - 40 and world.seated_in() == slot, (done, before, away())
     return done
 
 
@@ -185,10 +192,26 @@ def test_far_out_the_box_itself_is_taken(high, tall):
         world.close()
 
 
+@pytest.mark.parametrize("short", [0.0, 4.0])
+def test_a_slanting_box_does_not_slip_round_the_fingertip(short):
+    """Real arm, 2027-01-01, 41 cm away: the left fingertip just got to the near corner, and as the fingers closed the box went round it and shot out. In simulation it was held, because the fingers were not
+    the real ones: theirs touch with the last 10 mm only and stand open by 30 degrees on something 5 cm wide. Now they come down 1 cm farther out. Here the hand is where the real one was, short mm less far
+    out, and everything is slippery."""
+    world, hand, said = _box(SLIPPED, -3.0, 28.0, slippery=0.2)
+    try:
+        view = hand.look()[1]
+        out = np.asarray(view.xy_mm) - [PAN_AXIS_X, 0.0]
+        done = hand.fetch.bring(replace(view, xy_mm=np.asarray(view.xy_mm) - short * out / np.hypot(*out)))
+        assert done["held_by"] == "box" and world.seated_in() == "left" and np.hypot(world.box[0] - PAN_AXIS_X, world.box[1]) < 365, (done, said)
+        assert abs(hand.fetch.closed_to - 47.2) < 2.0                   # what the program took from the real gripper's reading on this box, 32.5 %
+    finally:
+        world.close()
+
+
 @HANDS
 def test_the_fingers_come_down_as_far_as_the_box(high, tall):
-    """Where the box would slip out, the bar is taken. The fingers are sent lower than the top of the box; and if they close on nothing or on the side of the box they go lower or higher the next time."""
-    world, hand, said = _box(OTHER_WAY, high, tall)
+    """On its diagonal the box would slip out: the bar is taken. The fingers are sent lower than the top of the box; and if they close on nothing or on the side of the box they go lower or higher the next time."""
+    world, hand, said = _box(ON_ITS_DIAGONAL, high, tall)
     try:
         _bring(world, hand, 3 if high > 0 else 2)
         assert "by the bar" in said[0], said                       # a try in vain may turn the box so that it can be held itself the next time
@@ -199,7 +222,7 @@ def test_the_fingers_come_down_as_far_as_the_box(high, tall):
 @pytest.mark.parametrize("maybe", ["left", "right"])
 def test_the_hand_looks_which_slot_the_bar_is_in(maybe):
     """From above both slots of a white box look white that far out, so it was a guess. The hand sees it from above the box, before it goes down."""
-    world, hand, said = _box(OTHER_WAY)
+    world, hand, said = _box(ON_ITS_DIAGONAL)
     try:
         view = replace(hand.look()[1], bar=None, maybe=maybe)
         try:

@@ -47,6 +47,12 @@ def grasp_point(width_mm: float, side_clearance_mm: float = 0.0) -> np.ndarray:
     return np.array([FIXED_FACE_X + width_mm / 2 + side_clearance_mm, 0.0, TIP_Z])
 
 
+def across(columns, v) -> np.ndarray:
+    """Cross product of every column with v, to the last bit what np.cross gives; that one took a third of the time of working out a posture."""
+    x, y, z = columns
+    return np.array([y * v[2] - z * v[1], z * v[0] - x * v[2], x * v[1] - y * v[0]])
+
+
 class Kinematics:
     """One instance per thread: MuJoCo data cannot be shared.
 
@@ -166,7 +172,7 @@ class Kinematics:
             mujoco.mj_comPos(self.model, self.data)
             mujoco.mj_jac(self.model, self.data, jp, jr, (p + rot @ local) / 1000.0, self._body)
             turn = jr[:, dof]                                   # rotation axis per radian
-            d_up, d_jaw = np.cross(turn.T, rot[:, 2]).T, np.cross(turn.T, rot[:, 0]).T
+            d_up, d_jaw = across(turn, rot[:, 2]), across(turn, rot[:, 0])
             jac = np.vstack([jp[:, dof] * 1000.0, tilt_weight * deg * d_up[:2],
                              0.8 * deg * (d_jaw[0] * want[1] - d_jaw[1] * want[0])]) / deg
             free = np.ones(5, bool)

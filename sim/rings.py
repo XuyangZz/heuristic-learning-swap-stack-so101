@@ -56,21 +56,11 @@ class RingWorld(SimWorld):
         m.opt.impratio, m.opt.noslip_iterations = 500, 100          # see sim/slots.py: with default settings friction "creeps"
         table = m.geom("table")
         table.friction[:], table.contype[0], table.conaffinity[0] = [desk, 0.005, 0.0001], 0, HAND | FEET | TIP
-        self._short_pads()
         # a round ring touches a pad along a vertical line, so turning about that contact also has friction: coefficient x contact length / 4. The simulation often finds only one contact point; without adding it the ring swings like a pendulum
         for g in fingers(m):
             m.geom_condim[g], m.geom_friction[g, 1] = 4, m.geom_friction[g, 0] * GRIP_LINE / 4000
         spots = {"flat": (230.0, 90.0), "tall": (230.0, -90.0), **(rings or {})}
         self.lay(peg, **spots)
-
-    def _short_pads(self):
-        """A real finger is flat only 16 mm up from the tip; above that it recedes 2-4 mm and touches nothing. The pads in the original model are 28 mm long."""
-        for name in ("pad_fixed", "pad_moving"):
-            g, axis = self.model.geom(name), np.zeros(9)
-            mujoco.mju_quat2Mat(axis, g.quat)
-            half = (0.016 - (0.028 - 2 * g.size[2])) / 2                  # their lowest part has gone to the round tips, see world.round_fingertips
-            g.pos[:] = g.pos - axis.reshape(3, 3)[:, 2] * (g.size[2] - half)
-            g.size[2] = half
 
     def _put(self, name, xy, height=0.0, yaw=0.0, tilt=0.0):
         """height is the bottom face above the table. tilt is how many degrees it is tipped about the y axis."""

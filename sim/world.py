@@ -104,19 +104,29 @@ AS_THE_REAL_ONE = (-3.0, -3.0, -6.0)
 
 def fingers(m) -> list[int]:
     """The parts of both fingers that touch things."""
-    return [m.geom(n).id for w in ("fixed", "moving") for n in (f"pad_{w}", *(f"tip_{w}_{i}" for i in range(4)))]
+    return [m.geom(n).id for w in ("fixed", "moving") for n in (f"pad_{w}", f"heel_{w}", *(f"tip_{w}_{i}" for i in range(4)))]
 
 
-def round_fingertips(m) -> None:
-    """Real fingers are round at the end, 8 mm wide 4 mm up from the tip and 11 mm wide 10 mm up; the original model has square pads, 14 mm wide down to the tip. An upright hand does not notice. A hand
-    that leans far out touches a flat ring with the tips only: on the real arm (2027-01-01) it was 3 to 8 mm short, the tips were on the near half of the ring and squeezed it away, seven times in a row.
-    With square pads it held."""
-    for which in ("fixed", "moving"):
-        pad, tips, axis = m.geom(f"pad_{which}"), [m.geom(f"tip_{which}_{i}") for i in range(4)], np.zeros(9)
-        mujoco.mju_quat2Mat(axis, pad.quat)
-        axis = axis.reshape(3, 3)[:, 2]                 # towards the wrist
-        low, high = (tips[-1].pos - pad.pos) @ axis + tips[-1].size[2], pad.size[2]
-        pad.pos[:], pad.size[2] = pad.pos + axis * (low + high) / 2, (high - low) / 2
+# The inner side of a real finger is a stair: flat for 10 mm up from the tip, then 2 mm farther back for another 10 mm, then another 2 mm (measured from the meshes). So only the last 10 mm touch a
+# thing with straight sides. mm in the frame of the hand (fixed finger) or of the jaw (moving finger): where the face is, and the middle and half the length of each part along the finger. The round end
+# is four narrow pieces, see so101.xml
+STAIR = {"fixed": {"face": (-7.9, -9.9, -11.6), "towards": 1.0, "tips": (-102.4, -100.8, -98.55, -95.3), "pad": (-88.35, 4.95), "heel": (-73.9, 9.5)},
+         "moving": {"face": (-12.3, -10.3, -8.3), "towards": -1.0, "tips": (-80.0, -78.4, -76.15, -72.9), "pad": (-65.95, 4.95), "heel": (-52.5, 8.5)}}
+
+
+def true_fingers(m) -> None:
+    """Give the fingers that touch things their real outline. The original model has one flat pad on each, 14 mm wide down to the tip, and the one on the moving finger turned by 10 degrees so that both are
+    parallel on a 3 cm cube. The real ones are parallel on 1 cm; on the slot box, 5 cm, they stand open by 30 degrees towards the tips and push it away as they close: on the real arm (2027-01-01) it slipped
+    out, 41 cm away, where the simulated one held it every time."""
+    for which, s in STAIR.items():
+        along = 2 if which == "fixed" else 1                                       # the axis of that frame that runs along the finger
+        for name, face, (middle, half) in ((f"pad_{which}", s["face"][1], s["pad"]), (f"heel_{which}", s["face"][2], s["heel"]), *((f"tip_{which}_{i}", s["face"][0], (v, None)) for i, v in enumerate(s["tips"]))):
+            g = m.geom(name)
+            g.pos[0], g.pos[along] = (face - s["towards"] * g.size[0] * 1000) / 1000, middle / 1000
+            if half:
+                g.size[2] = half / 1000
+            if which == "moving":
+                g.quat[:] = np.sqrt(0.5), -np.sqrt(0.5), 0.0, 0.0
 
 
 def lengthen(model, links_mm) -> None:
@@ -148,7 +158,7 @@ class SimWorld:
     """Implements the backend interface the executor needs: read / write / tick / now / frame."""
 
     def __init__(self, cube=(230.0, 60.0, 20.0), plate=(230.0, -90.0), cube_size=29.0, plate_shape=(140.0, 95.0, 14.0), table_z=-2.4,
-                 offset_deg=(0.0, 0.0, 0.0, 0.0, 0.0), touch_deg=-44.5, span_deg=130.0, control_hz=50, grip_friction=0.5,
+                 offset_deg=(0.0, 0.0, 0.0, 0.0, 0.0), touch_deg=-46.0, span_deg=130.0, control_hz=50, grip_friction=0.5,
                  cam=REAL_CAM, f=705.3, aspect=1.0101, centre=(679.2, 352.1), dist=(0.158, -0.156, 0.0, 0.0),
                  start_deg=(0.0, -101.0, 93.0, 55.0, 0.0), start_pct=20.0, realtime=False, bodies="", assets="",
                  joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0, stiff=None, tires_after=0.0, links_mm=(0.0, 0.0, 0.0)):
@@ -217,7 +227,7 @@ class SimWorld:
         if stiff is not None:
             self.joints.as_recorded(stiff)
         m.body_mass[m.body("gripper").id] += 0.06      # wrist camera and mount
-        round_fingertips(m)
+        true_fingers(m)
         for g in fingers(m):                           # 1.5 in the original model, too sticky: even a crooked cube stays held. Printed parts are really about 0.3-0.6
             m.geom_friction[g] = [grip_friction, 0.02, 0.002]
         self._aim("top", (-self.R.T @ self.t) / 1000 + [0, 0, z], self.R)

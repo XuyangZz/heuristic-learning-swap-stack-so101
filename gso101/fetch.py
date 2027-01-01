@@ -20,6 +20,7 @@ The hand keeps one lean from gripping to letting go: a change would tip what it 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import islice
 
 import numpy as np
 
@@ -29,6 +30,9 @@ from .skills import FIRM, PAD_MM, SkillError, lip
 from .slots import BoxView, at, other, polar, turned
 
 LEANS = tuple(float(v) for v in range(10, 76, 5))       # degrees outwards, the least that will do
+LONGER = 14.0                   # mm: the wrist may be this much farther from the shoulder than the straight arm is long, by Robot._too_far; 12 at most were found with a posture that exists, so that looking for
+                                # one is not tried where there is none. That had taken 2 to 5 s at 41 cm
+FURTHEST = 65.0, 45.0, 25.0     # with one of these leans the fingertips get nearly as far as with any, near the desk
 SEEDS = ((20.0, 10.0, 50.0), (50.0, -40.0, 40.0), (75.0, -65.0, 15.0))      # shoulder, elbow, wrist: where to start looking for a posture
 NUDGES = np.array([[0, 0, 0, 0, 0], [0, 3, -3, 0, 0], [0, -3, 3, 0, 0], [0, 6, -6, 0, 0], [0, -6, 6, 0, 0], [0, 0, 0, 4, 0], [0, 0, 0, -4, 0]], float)         # the search sometimes gets stuck starting from the posture before: then start a few degrees beside it
 JUMP = 12.0                     # from one point of a path to the next no joint may turn more than this (degrees)
@@ -88,7 +92,7 @@ class Tow:
     def solve(self, xy, height, lean, local, seed=None):
         """Without a seed, of the postures that do it the one farthest from the ends of the joints: from one at the very end of the elbow there was no way on with the bar in the hand."""
         (r, b), limits, best = polar(xy), self.kin.limits[1:4], None
-        if self.robot._too_far(xy, height, lean):
+        if self.robot._too_far(xy, height, lean, LONGER if lean else None):
             raise Unreachable("too far")
         plane = b + beside(r, local)
         for s in [np.asarray(seed, float)[:5] + n for n in NUDGES] if seed is not None else [(-b, *v, WRIST) for v in SEEDS]:
@@ -153,6 +157,27 @@ class Tow:
             out += [at(r0 + s * (r1 - r0), b0 + s * (b1 - b0)) for s in np.linspace(0, 1, n)]
         return out
 
+    def _aim(self, handle: Handle, lean: float) -> tuple:
+        """Where the fingertips go with the hand leaning that much: (distance and bearing of the point between them, the same as the arm counts it, height over the desk)."""
+        (r, b), slope = polar(handle.xy), np.tan(np.radians(lean))
+        spare = OVER + lip(lean) if handle.dig is not None else 1.0 + (lip(lean) if handle.close else PAD_MM * np.sin(np.radians(lean)))             # the lower edge of the slanting fingers clears what is below by that
+        height = min(max(handle.low + spare, 4.0), handle.top - 3.0)
+        start = r + handle.shift + (min(handle.top, handle.hold) - height) / 2 * slope, b                       # the slanting pads cross the middle of what sticks out, not its top edge
+        return start, at(*start) + self.robot.cam.still_short(handle.xy, lean), height
+
+    def _gets_there(self, handle: Handle) -> bool:
+        """Whether the fingertips get there at all; a quick answer, from how the hand leans where the arm is longest."""
+        for lean in FURTHEST:
+            _, spot, height = self._aim(handle, lean)
+            if self.robot._too_far(spot, height, lean, LONGER - 3.5):           # leaning like that it is 10 at most
+                continue
+            try:
+                self.solve(spot, height, lean, grasp_point(handle.width, handle.room))
+                return True
+            except Unreachable:
+                continue
+        return False
+
     def plan(self, handle: Handle, homes, clear, enough: float = 1.0) -> tuple[Way, list]:
         """The least lean that brings it to the best home, or within enough mm of it. Returns (way, stops). Raises SkillError if it cannot be fetched; nothing moves."""
         robot, homes, best, shut, reaches = self.robot, list(homes), None, False, False
@@ -161,10 +186,7 @@ class Tow:
             raise SkillError("crowded", "there is no free place in front of the arm to bring it to")
         local, held = grasp_point(handle.width, handle.room), grasp_point(handle.width)
         for lean in LEANS:
-            spare = OVER + lip(lean) if handle.dig is not None else 1.0 + (lip(lean) if handle.close else PAD_MM * np.sin(np.radians(lean)))             # the lower edge of the slanting fingers clears what is below by that
-            height = min(max(handle.low + spare, 4.0), handle.top - 3.0)
-            start = r + handle.shift + (min(handle.top, handle.hold) - height) / 2 * np.tan(np.radians(lean)), b                       # the slanting pads cross the middle of what sticks out, not its top edge
-            spot = at(*start) + robot.cam.still_short(handle.xy, lean)
+            start, spot, height = self._aim(handle, lean)
             try:
                 hover, down = self.descent(spot, height - (0.0 if handle.dig is None else DIG * np.sin(np.radians(lean)) + handle.dig), lean, local, b, handle.width + 2 * handle.room)
                 low = self.solve(spot, height + handle.up, lean, held, down[-1])
@@ -185,7 +207,7 @@ class Tow:
                         continue
                     reaches = True
                     try:
-                        self.line(low, stops, height + handle.up, lean, held)
+                        self.line(low, stops, height + handle.up, lean, held, 3)              # as in tow: stretched out the first few mm turn the elbow a lot
                     except Unreachable:
                         continue
                     best = goal[0] + 4.0 * n, Way(handle, lean, hover, down, height, goal), stops
@@ -318,13 +340,15 @@ VERY_FAR, ENOUGH = 370.0, 50.0  # the push moves the box a cm or two farther out
 HAUL_FROM, HAUL_TO, HAUL_NEAR = 355.0, 300.0, 35.0      # mm: beyond INWARDS the box itself is taken, not the bar: that does not depend on how high the hand really is, nor on which slot the bar is in. On the
                                 # real arm (2027-01-01) the fingers closed above the bar five times in a row, and then the box was held at the first go. From beyond HAUL_FROM it is first carried in to
                                 # HAUL_TO, or HAUL_NEAR short of that: looking on for a posture that gets it all the way took 5 s, with the arm standing still
-SLIPS = (-67.0, -57.0, HAUL_FROM), (37.0, 47.0, INWARDS)        # from, to (degrees from the plane of the arm, positive with the outer end to the left), farther out than this (mm). Turned like this the fixed
-                                # finger gets the outer corner of the box and the moving one, which pushes outwards, the inner: the box slides off the tip of the fixed finger every other time. Take the bar
-                                # then. At all other angles the box was held (2027-01-01, simulation, 400 tries); nearer, where the hand leans less, also at the first ones, better than by the bar
+DIAGONAL = 39.0, 51.5           # degrees from the plane of the arm, the outer end to the left: turned like this the box has its diagonal between the fingers, slides out 15 mm as they turn it square, and
+                                # slips out if they come down 4 mm short. Take the bar then; that holds here, 4 mm short or too far, and the box at all other angles (2027-01-01, simulation with the real
+                                # outline of the fingers and a slippery box; turned the other way the moving finger has the far corner, and it does not slide)
 HAUL_LOW = 2.5                  # mm: the fingers stay this far from the desk, and a little more the more they lean. As low as that, because the hand may really be 5 to 8 mm higher than it reads: taken 4 mm
                                 # higher, a light box was held by its top 7 mm only, and fell over when it was let go (1 of 80 layouts, simulation)
-HOLD_LOW = 16.0, 11.0           # mm: held around this height; the second at the end of the reach. Leaning, a finger runs across the side of the box like a slanting band, its tip farthest out: aimed 5 mm
-                                # lower, the outer corner was touched by the round tip only and slipped off
+AIMS = (28.0, 6.0), (28.0, 3.0), (28.0, 0.0), (25.0, 0.0), (22.0, 0.0), (19.0, 0.0), (16.0, 0.0), (13.0, 0.0)           # where to aim at the box, the best first, the others for when that is out of reach:
+                                # around half this height, mm, and this much farther out. Leaning, a finger runs across the side of the box like a slanting band, its tip farthest out, and touches with its
+                                # last 10 mm only; so it should cross the middle of that side; and while the closing fingers turn a slanting box square it moves out by 5 to 15 mm. Aimed 8 to 12 mm less
+                                # far out, the tip just got to the near corner, and the box went round it and shot out (real arm, 2027-01-01, 41 cm away)
 HAUL_UP = 4.0                   # mm: carry it this high. So wide open the fingers are not parallel, they hold the box by its upper edges; sliding it like that it rears up, hanging it is steady
 WIDEST = 68.0                   # mm: how far the fingers open for the box, as far as they can: its diagonal is 64
 SWIVELS, NUDGE = 3, 45.0        # turn it at most this many times in a row. If the fingers do not reach that, tow it by the ends after all, but only this many mm
@@ -377,7 +401,7 @@ class BoxFetch(Tow):
             side = other(side)
         bar = box + leftward(view.yaw_deg) * geo.y(side)
         (r, b), turn, nudge = polar(bar), abs(turned(box, view.yaw_deg)), False
-        if polar(box)[0] > INWARDS and not any(a < self._lies(view) < b and polar(box)[0] > far for a, b, far in SLIPS) and not self.slipped:
+        if polar(box)[0] > INWARDS and not DIAGONAL[0] < self._lies(view) < DIAGONAL[1] and not self.slipped:
             try:
                 return self.haul(view)
             except SkillError as exc:
@@ -468,16 +492,21 @@ class BoxFetch(Tow):
         hand, geo, box = self.hand, self.geo, np.asarray(view.xy_mm, float)
         (r, b), (long, wide), way = polar(box), geo.box[:2], None
         held = long if abs(self._lies(view)) > np.degrees(np.arctan2(long, wide)) else wide            # on this side of its diagonal it is turned so that it is held by its two ends
-        homes, enough = [(HAUL_TO, b)], HAUL_NEAR
+        places, enough = iter([(HAUL_TO, b)]), HAUL_NEAR
         if r < HAUL_FROM:                                           # from here it gets all the way to where the bar can be swapped, pointing at the arm or lying crosswise
-            homes, enough = list(self._homes(replace(view, yaw_deg=b + (90.0 if held == long else 0.0)), (r, b))), 1.0
-        for hold in HOLD_LOW:
-            try:
-                way, stops = self.plan(Handle(box, held, (WIDEST - held) / 2, HAUL_LOW, geo.box[2], HAUL_UP, hold=hold, close=True), homes,
-                                       lambda points: min(hand._room(p) for p in points) >= WIDEST / 2 + REACH, enough)            # room for the fingers on both sides
-                break
-            except SkillError as exc:
-                why = exc
+            places, enough = self._homes(replace(view, yaw_deg=b + (90.0 if held == long else 0.0)), (r, b)), 1.0
+        homes, why = list(islice(places, 1)), SkillError("out_of_reach", f"at {r / 10:.0f} cm, {side_of(b)}: the hand cannot take hold of it there, even leaning")
+        while homes and way is None:                                # the best place first: working out the others takes a second, and it mostly does
+            for hold, farther in AIMS:
+                handle = Handle(box, held, (WIDEST - held) / 2, HAUL_LOW, geo.box[2], HAUL_UP, farther, hold, close=True)
+                if not self._gets_there(handle):
+                    continue
+                try:
+                    way, stops = self.plan(handle, homes, lambda points: min(hand._room(p) for p in points) >= WIDEST / 2 + REACH, enough)            # room for the fingers on both sides
+                    break
+                except SkillError as exc:
+                    why = exc
+            homes = list(places)
         if way is None:
             raise why
         hand.say(f"the box is {r / 10:.0f} cm out, {side_of(b)}: taking the box itself and carrying it in to {way.to[0] / 10:.0f} cm, the hand leaning {way.lean:.0f} degrees")

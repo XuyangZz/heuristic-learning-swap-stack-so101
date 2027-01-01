@@ -194,11 +194,11 @@ class Robot:
         kw.setdefault("max_tilt_deg", self.tilt)
         return self.kin.solve(self._target(xy, height), local, yaw, **kw)
 
-    def _too_far(self, xy, height, lean) -> bool:
+    def _too_far(self, xy, height, lean, spare: float | None = None) -> bool:
         """Whether the arm is certainly too short to put the fingertips there with the hand leaning like that: the wrist would be farther from the shoulder than the straight arm is long.
         Looking for a posture that does not exist takes a fifth of a second each, and the arm stood still in mid-air for two seconds before it moved on (2026-12-31)."""
         a, r, z = np.radians(lean), np.hypot(xy[0] - PAN_AXIS_X, xy[1]), float(self.env.surface.z(xy[0], xy[1])) + height
-        spare = 22.0 if lean else 42.0                          # how the fingers sit in the hand, and the few degrees it may lean more
+        spare = (22.0 if lean else 42.0) if spare is None else spare                          # how the fingers sit in the hand, and the few degrees it may lean more
         return bool(np.hypot(r - HAND_MM * np.sin(a) - SHOULDER_MM[0], z + HAND_MM * np.cos(a) - SHOULDER_MM[1]) > STRAIGHT_MM + spare)
 
     def _go(self, path, speed=1.0, contact=0.0, tip_min=None, gentle=False, tol=None, stall=0.0, press=None):

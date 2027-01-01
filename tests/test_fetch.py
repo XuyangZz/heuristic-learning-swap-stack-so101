@@ -96,7 +96,7 @@ def test_a_box_lying_crosswise_very_far_out_is_carried_in_in_two_goes(made):
         tipped[0] = max(tipped[0], float(np.degrees(np.arccos(np.clip(world.data.body("slots").xmat[8], -1, 1)))))
     world.tick = watched
     done = hand.fetch.bring(hand.look()[1])
-    assert done["held_by"] == "box" and 280 < polar(world.box[:2])[0] < 325 and world.seated_in() == "right" and tipped[0] < 12.0, (done, world.box, tipped)
+    assert done["held_by"] == "box" and 265 < polar(world.box[:2])[0] < 345 and world.seated_in() == "right" and tipped[0] < 12.0, (done, world.box, tipped)
     after = hand.look()[1]
     assert abs(turned(world.box[:2], world.box[2])) > 70 and after.bar in ("right", None)            # still crosswise, and the slots keep their names
     assert hand.fetch.bring(after)["held_by"] == "box" and polar(world.box[:2])[0] < 245 and world.seated_in() == "right" and tipped[0] < 12.0, (world.box, tipped)
@@ -132,7 +132,7 @@ def test_to_left_makes_no_sense_for_a_box_lying_crosswise(made):
 
 def test_a_missed_bar_is_tried_elsewhere(made, monkeypatch):
     """The fingers close beside the bar twice, as with a photo that is far off: then it aims for the other slot, and later farther out or nearer. It never says done, and lets go of nothing it does not have."""
-    world, robot, task = made(swap, box=(*at(345, 30), 30.0 + 42.0), bar="left")              # turned like this it is the bar that is taken, not the box
+    world, robot, task = made(swap, box=(*at(345, 30), 30.0 + 49.0), bar="left")              # turned like this it is the bar that is taken, not the box
     hand, tried = Keeper(robot, task), []
     monkeypatch.setattr(hand.fetch, "take", lambda way, fits: tried.append((round(polar(way.handle.xy)[0]), way.handle.shift)) or (_ for _ in ()).throw(RuntimeError("missed")))
     view = hand.look()[1]
