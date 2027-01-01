@@ -22,7 +22,7 @@ them one step at a time, in their language (`README.zh-CN.md` is the Chinese REA
 
 ## 1. Find out where things stand (read only)
 
-1. Ask which task they want (README, "What it does"). If they have no wish, task 1.
+1. Ask which task they want (README, "Results"). If they have no wish, task 1.
 2. Run `uv sync` if that is not done yet, then:
 
    ```bash
@@ -37,10 +37,10 @@ them one step at a time, in their language (`README.zh-CN.md` is the Chinese REA
 
 Briefly, in this order:
 
-1. What the project needs (README, "What you need"). Ask about what no program can see: the green mat, the printed sheet,
-   the printed parts, a power switch in reach.
+1. What the project needs (README, "What you need"). Ask about what no program can see: the green mat, the printed sheet
+   (270 × 189 mm with a ruler?), the printed parts, a power switch in reach.
 2. What is missing on this setup: the `FAIL` and `note` lines, in plain words.
-3. What does not work well yet: README, "Status and known gaps". Say it plainly.
+3. What does not work well yet: README, "Known gaps". Say it plainly.
 4. What remains: the steps from the one preflight names, and for each, what they do by hand and what you run.
 
 Then propose only the first of those steps.
@@ -56,9 +56,9 @@ One step at a time, and one physical action at a time. Check "done when" before 
 | 2 LeRobot | assembles the arm; runs the `lerobot-…` commands in their own terminal (they ask questions, and the joints are moved by hand) | gives the commands from the README | they have the path of the calibration file |
 | 3 Describe the rig | plugs in arm and cameras, measures the camera position with a tape, folds the arm | finds the device links, writes `config/rig.local.yaml` | `preflight.py --servos`: `[ ok ]` for arm and cameras |
 | 4 Measure objects | measures with calipers | writes their numbers into the task file, then `measured: true`; never with guessed numbers | preflight: `object sizes, … — measured` |
-| 5 and 6 in one go (moves, about 5 min; new, tell them it has run on the authors' arm only) | clears the desk in front of the arm, looks whether the wrist camera's cable has slack for 95 degrees either way, stays at the switch, says yes | service with `--motion`, `uv run python tools/self_calibrate.py`; look at `outline.jpg` in its run folder | `passed, saved into the calibration file`; the red line runs along the arm's edges. With `far_mm` set, `calibrate.py far` has to be run again afterwards |
-| 5 Overhead camera | prints the sheet and checks its 100 mm line, lays it in three places, clicks in the web page | `uv run python tools/guide.py`, afterwards `uv run python tools/find_base.py` | the page shows an error up to 0.6 px; `saved into the calibration file` |
-| 6 Arm calibration (moves) | clears the desk, puts the cube front left, stays at the switch, says yes | service with `--motion`, `uv run python tools/calibrate.py arm`, then `uv run python tools/calibrate.py check` | `passed, you can run the tasks` |
+| 5 and 6, the arm by itself (moves, about 5 min; try this first, and tell them it has run on the authors' arm only) | clears the desk in front of the arm, looks whether the wrist camera's cable has slack for 95 degrees either way, stays at the switch, says yes | service with `--motion`, `uv run python tools/self_calibrate.py`; look at `outline.jpg` in its run folder | `passed, saved into the calibration file`; the red line runs along the arm's edges. With `far_mm` set, `calibrate.py far` has to be run again afterwards |
+| 5 by hand: overhead camera ([docs/calibrate-by-hand.md](docs/calibrate-by-hand.md)) | prints the sheet and measures it, lays it in three places, clicks in the web page | `uv run python tools/guide.py`, afterwards `uv run python tools/find_base.py` | the page shows an error up to 0.6 px; `saved into the calibration file` |
+| 6 by hand: the arm (moves) | clears the desk, puts the cube front left, stays at the switch, says yes | service with `--motion`, `uv run python tools/calibrate.py arm`, then `uv run python tools/calibrate.py check` | `passed, you can run the tasks` |
 | Where things may stand (nothing moves) | looks at the picture | `uv run python tools/range.py`; show them the picture it saves and read out its lines (README, "What decides where things may stand") | they know the green area, and what limits it on their rig |
 | 7 Wrist camera (moves; not for task 1) | lays the sheet straight ahead, says yes | `uv run python tools/calibrate_wrist.py` | `saved to config/wrist_camera.json`; in `fingers.jpg` the orange shapes lie on the fingers |
 | 8 Run (moves) | places the objects, takes their hands away, watches, says yes to each run | the README's commands for that task, in its order | `local check: passed` (task 1); `task complete` |
@@ -76,10 +76,10 @@ their own terminal and read the run folder afterwards.
 
 ## 4. When something goes wrong
 
-Start with README, "Troubleshooting". Every run leaves `runs/<time>_<task>_<brain>/` with photos, one JSON per step and
+Start with [docs/troubleshooting.md](docs/troubleshooting.md). Every run leaves `runs/<time>_<task>_<brain>/` with photos, one JSON per step and
 videos: read them before guessing. Say what happened. Do not repeat a failed run more than once without asking, and do
 not edit calibration files by hand.
 
 ## Changing the code
 
-`uv run pytest -n 5` runs the tests in simulation (several GB of memory per process).
+`uv run pytest -n 2` runs the tests in simulation (several GB of memory per process; more processes on a larger machine).
