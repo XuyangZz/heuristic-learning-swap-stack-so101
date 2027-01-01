@@ -158,7 +158,7 @@ class SimWorld:
     """Implements the backend interface the executor needs: read / write / tick / now / frame."""
 
     def __init__(self, cube=(230.0, 60.0, 20.0), plate=(230.0, -90.0), cube_size=29.0, plate_shape=(140.0, 95.0, 14.0), table_z=-2.4,
-                 offset_deg=(0.0, 0.0, 0.0, 0.0, 0.0), touch_deg=-46.0, span_deg=130.0, control_hz=50, grip_friction=0.5,
+                 offset_deg=(0.0, 0.0, 0.0, 0.0, 0.0), touch_deg=-46.5, span_deg=130.0, control_hz=50, grip_friction=0.5,
                  cam=REAL_CAM, f=705.3, aspect=1.0101, centre=(679.2, 352.1), dist=(0.158, -0.156, 0.0, 0.0),
                  start_deg=(0.0, -101.0, 93.0, 55.0, 0.0), start_pct=20.0, realtime=False, bodies="", assets="",
                  joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0, stiff=None, tires_after=0.0, links_mm=(0.0, 0.0, 0.0)):
