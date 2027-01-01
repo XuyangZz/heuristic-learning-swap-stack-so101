@@ -65,7 +65,7 @@ class TableCamera:
         self.correction = np.array([[1.0, 0, 0], [0, 1, 0]]) if correction is None else np.asarray(correction, float)
         self.meta = meta or {}
         self.warp = None if warp is None else np.asarray(warp, float)          # (6, 2) mm, see smooth(); None: not measured
-        self.reach = None if reach is None else np.asarray(reach, float)       # (n, 3): this far from the pan axis the leaning hand comes out so many mm short of where the photo puts things, and so many to the right; None: not measured
+        self.reach = None if reach is None else np.asarray(reach, float)       # (3, 3), see _more: how much farther out and farther left the joints must read for the leaning hand to be where the photo puts a thing; None: not measured
 
     @property
     def centre(self):
@@ -94,11 +94,17 @@ class TableCamera:
         p = p if self.warp is None or not warped else p + (smooth(p) @ self.warp).reshape(p.shape)
         if self.reach is None or not reaching:
             return p
-        out = np.atleast_2d(p) - [PAN_AXIS_X, 0.0]                # the joints must read that much farther out, and farther left, for the hand to be there
-        r = np.hypot(*out.T)
-        far, left = (np.interp(r, self.reach[:, 0], self.reach[:, k]) for k in (1, 2))
-        u = out / np.maximum(r, 1.0)[:, None]
-        return p + (u * far[:, None] + np.stack([-u[:, 1], u[:, 0]], 1) * left[:, None]).reshape(p.shape)
+        x, y = (np.atleast_2d(p) - [PAN_AXIS_X, 0.0]).T
+        r = np.maximum(np.hypot(x, y), 1.0)
+        far, left = self._more(r, np.arctan2(y, x))
+        return p + (np.stack([x * far - y * left, y * far + x * left], 1) / r[:, None]).reshape(p.shape)
+
+    def _more(self, r, bearing):
+        """(farther out, farther left) in mm, at distance r from the pan axis (mm) and this bearing (rad). reach: [from where on, over how many mm it comes in, unused], then for each of the
+        two [straight ahead at 350 mm, more per 45 degrees to the left, more per 50 mm farther out]. Beyond what was measured it stays as at the edge."""
+        (start, over, _), *more = self.reach
+        terms = np.stack([np.ones_like(r), np.clip(np.degrees(bearing), -60.0, 60.0) / 45.0, (np.clip(r, start, 430.0) - 350.0) / 50.0])
+        return np.clip((r - start) / over, 0.0, 1.0) * (np.array(more) @ terms)
 
     def turn_deg(self, xy) -> float:
         """How far a direction in the photo, at the table position xy, is turned in the arm's coordinates (counterclockwise)."""
@@ -108,11 +114,15 @@ class TableCamera:
     def from_robot(self, xy):
         p = q = np.asarray(xy, float)
         if self.reach is not None:
-            out = p - [PAN_AXIS_X, 0.0]
-            r, ends = np.hypot(*out), self.reach[:, 0] + self.reach[:, 1]
-            far, left = (np.interp(r, ends, self.reach[:, k]) for k in (1, 2))
-            back = np.array([[r, left], [-left, r]]) / max(np.hypot(r, left), 1.0)
-            p = q = back @ out * (1.0 - far / max(r, 1.0)) + [PAN_AXIS_X, 0.0]
+            x, y = p - [PAN_AXIS_X, 0.0]
+            r, bearing = np.hypot(x, y), np.arctan2(y, x)
+            low, high = r - 40.0, r + 40.0
+            for _ in range(20):                         # where it comes in it changes too quickly to go back step by step
+                middle = (low + high) / 2
+                far, left = self._more(middle, bearing)
+                low, high = (middle, high) if np.hypot(middle + far, left) < r else (low, middle)
+            bearing -= np.arctan2(left, middle + far)
+            p = q = np.array([PAN_AXIS_X + middle * np.cos(bearing), middle * np.sin(bearing)])
         if self.warp is not None:
             for _ in range(8):                          # the correction is small and smooth, so this settles at once
                 q = p - (smooth(q) @ self.warp)[0]

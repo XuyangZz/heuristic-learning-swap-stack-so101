@@ -3,7 +3,7 @@
   check   draw the arm's coordinate grid and the area the resting arm hides on the picture, for a person to check
   arm     the arm touches the desk and places the cube by itself to calibrate its zeros (about 4 min; it moves)
   far     only with workspace.far_mm set, after arm: the same all over the farther reach, the hand leaning out (about 13 min; it moves). First it holds its hand out
-          and looks where it really is; with --hand only that (about 2 min, no cube)
+          and looks where it really is; with --hand only that (about 2 min, empty desk)
 """
 from __future__ import annotations
 
@@ -196,10 +196,13 @@ def far(rig, task_name, anyway=False, hand=False):
             if not anyway:
                 raise SystemExit("the hand goes over the whole area inside the orange line: take these away and run this again. If they are only marks on the desk, add --anyway")
         print("step 1: the open hand leans out low over the desk and the overhead camera looks where it really is. It touches nothing.")
-        hands, touches, places = far_cal.collect_hands(robot, None if hand else at), [], []
+        hands, touches, places = far_cal.collect_hands(robot, None if hand else at, folder=raw.with_suffix("")), [], []
         try:
             short = far_cal.use_hands(table, hands, rig["workspace"]["radius_mm"][1])
-            print(f"  measured against the photo the leaning hand is {short['short_mm'][0]:.0f} mm short at 30 cm and {short['short_mm'][1]:.0f} mm at 43 cm (single pictures differ from that by {short['left_mm'][0]} mm); from now on it reaches that much farther")
+            print(f"  seen clearly in {short['pictures']} of {short['of']} pictures. At 35 cm the leaning hand is {short['short_mm']['right']} mm short of where the photo puts things on the right, {short['short_mm']['ahead']} straight ahead "
+                  f"and {short['short_mm']['left']} on the left (single pictures differ from that by {short['left_mm'][0]} mm on average); from now on it reaches that much farther")
+            if "note" in short:
+                print("  note:", short["note"])
             if not hand:
                 print("step 2: the leaning hand touches the desk lightly, first near the arm, then far out.")
                 touches = far_cal.collect_touches(robot, at)

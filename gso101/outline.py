@@ -477,62 +477,79 @@ def draw(shape: ArmShape, shots: Shots, i: int, fit: Fit) -> np.ndarray:
     return out
 
 
-def _matcher(image, p, n):
-    """match(blur) is a function of (right px, down px, turned deg) that says which share of the outline p (outward directions n), moved by that much, lies on an edge between arm and mat."""
-    green, middle, (h, w) = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[..., 1].astype(np.float32), p.mean(0), image.shape[:2]
-
-    def match(blur):
-        soft = cv2.GaussianBlur(green, (0, 0), blur)
-        gx, gy = (cv2.Sobel(soft, cv2.CV_32F, *d, ksize=3) / 8 for d in ((1, 0), (0, 1)))
-
-        def share(v):
-            a = np.radians(v[2])
-            m = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-            q, k = np.round((p - middle) @ m.T + middle + v[:2]).astype(int), n @ m.T
-            ok = (q >= 0).all(1) & (q[:, 0] < w) & (q[:, 1] < h)
-            fall = -(gx[q[ok, 1], q[ok, 0]] * k[ok, 0] + gy[q[ok, 1], q[ok, 0]] * k[ok, 1])
-            return float(np.clip(fall * blur / EDGE * 2.0, 0, 1).sum() / len(p))
-
-        return share
-
-    return match
-
-
 # ---- where is the hand really? ----
-HAND_PX, HAND_FAR_PX, HAND_TURN = 75.0, 16, 1.5            # how much of the hand is looked at, around the fingertip; how far off it is searched for (px); and how crooked (deg)
+FINGER_MM, END_MM = 30.0, 11.0              # the last stretch of the fixed finger that is looked for, and how much of it counts as its end
+FAR_PX = 16                                 # how far from where the joints put it it is looked for
+HALO_PX = 2.0                               # the edges of a light thing lie about this much outside it: cameras sharpen
+EVEN = 30.0                                 # the lightness within the outline may vary this much (standard deviation). Fingers in full view 7 to 23; where the wrist camera and its cable covered them 34 and more
 
 
 def hand_off(shape: ArmShape, image, joints_deg, grip_deg: float, table: Table) -> dict:
-    """The outline of the hand is drawn where the joints put it and moved until it lies on the edges in the picture. Returns where the fingertip is by the joints ("joints_mm", "high_mm" above the
-    desk) and in the picture ("px"), and "match": share of the outline then on an edge. far_cal.short compares the two.
+    """Where is the tip of the fixed finger by the joints, and where in the picture? Returns {"joints_mm": x, y, z in the arm's own coordinates, "px": where it is seen, "match": 0 to 1}.
 
-    The two need not agree: a hand leaning far out was seen 6 to 9 mm nearer than its joints said (real arm, 31 December 2026; why, see far_cal). Only the camera can tell: a cube that is carried
-    from place to place is taken and put down equally short."""
-    g, size = Guess.of(table), image.shape[1::-1]
-    X, n, part = shape.outline(np.r_[np.asarray(joints_deg, float), grip_deg] + np.r_[g.zeros, 0.0], g.R, g.t, g.lens[0], step=1)
+    The outline of the finger's last stretch is drawn where the joints put it and moved until it lies on the edges of the picture. match is the share of it that then does, of its end or of the
+    better of its sides, whichever is less (on the left the wrist camera comes up to one side); 0 if something covers the finger. shape: made for a picture twice as large, or the finger has too few points. Only the finger, because more of the hand is often covered, from above mostly by the wrist camera, which the model does not
+    have: on the real arm the outline of the whole hand came to lie on that in 6 of 12 pictures, and the answer was wrong by up to 10 mm (31 December 2026). far_cal.short compares the two."""
+    g, joints = Guess.of(table), np.r_[np.asarray(joints_deg, float), grip_deg]
+    X, n, part = shape.outline(joints + np.r_[g.zeros, 0.0], g.R, g.t, g.lens[0] * 2 * shape.size[0] / image.shape[1], step=1)
     hand = shape.data.body("gripper")
-    at = project((g.R @ (hand.xpos * 1000 + hand.xmat.reshape(3, 3) @ np.array(TIP)) + g.t)[None], g.lens)[0]
+    turn, origin = hand.xmat.reshape(3, 3).copy(), hand.xpos * 1000
+    there = ((X - g.t) @ g.R - origin) @ turn                                 # in the gripper frame
+    tip, up = (project((g.R @ (origin + turn @ (np.array(TIP) + [0.0, 0.0, z])) + g.t)[None], g.lens)[0] for z in (0.0, FINGER_MM))
+    along = (tip - up) / max(np.linalg.norm(tip - up), 1e-9)
+    across = np.array([-along[1], along[0]])
     p = project(X, g.lens)
     n = project(X + np.c_[n, np.zeros(len(n))] * X[:, 2:] / 640.0, g.lens) - p
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-    keep = shape.moves[part, 4] & (np.linalg.norm(p - at, axis=1) < HAND_PX) & (p > 20).all(1) & (p < np.array(size) - 20).all(1)
-    shape.pose(np.r_[np.asarray(joints_deg, float) + table.zero, grip_deg])                     # in the arm's own coordinates; above, the base joint counts as having no zero error
-    tip = hand.xpos * 1000 + hand.xmat.reshape(3, 3) @ np.array(TIP)
-    found = {"joints_mm": np.round(tip[:2], 2).tolist(), "high_mm": round(float(tip[2] - np.dot(table.surface, [1.0, *tip[:2]])), 2), "px": np.round(at, 2).tolist(), "match": 0.0}
-    if keep.sum() < 40:
+    keep = (part == hand.id) & (there[:, 2] < TIP_Z + FINGER_MM) & (p > 20).all(1) & (p < np.array(image.shape[1::-1]) - 20).all(1)
+    p, n, there = p[keep], n[keep], there[keep]
+    of = np.where(there[:, 2] < TIP_Z + END_MM, 0, np.where(n @ across > 0, 1, 2))          # which part: the end, one side, the other side
+    shape.pose(joints + np.r_[table.zero, 0.0])                               # in the arm's own coordinates; above, the base joint counts as having no zero error
+    found = {"joints_mm": np.round(hand.xpos * 1000 + hand.xmat.reshape(3, 3) @ np.array(TIP), 2).tolist(), "px": np.round(tip, 2).tolist(), "match": 0.0}
+    many = np.bincount(of, minlength=3)
+    if many.min() < 2:
         return found
-    match, middle, reach = _matcher(image, p[keep], n[keep]), p[keep].mean(0), range(-HAND_FAR_PX, HAND_FAR_PX + 1, 2)
-    coarse, fine = match(2.5), match(1.2)
-    best = max(((x, y, 0.0) for x in reach for y in reach), key=coarse)
-    for step, share in ((1.0, coarse), (0.5, fine)):
-        for _ in range(12):
-            new = max([best, *((best[0] + x * step, best[1] + y * step, float(np.clip(best[2] + t * step, -HAND_TURN, HAND_TURN))) for x in (-1, 0, 1) for y in (-1, 0, 1) for t in (-1, 0, 1))], key=share)
-            if new == best:
+    green = cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[..., 1], (0, 0), 1.0).astype(np.float32)
+    soft = cv2.GaussianBlur(green, (0, 0), 2.0)
+    slope = [cv2.Sobel(soft, cv2.CV_32F, *d, ksize=3) / 8 for d in ((1, 0), (0, 1))]
+
+    def placed(v):
+        """The outline moved by v: px along the finger, px across it, deg turned, px grown."""
+        a = np.radians(v[2])
+        m = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        out = n @ m.T
+        return (p - tip) @ m.T + tip + v[0] * along + v[1] * across + v[3] * out, out
+
+    def clear(v):
+        """How clearly the picture turns from hand to mat along it, all three parts and the worst of them."""
+        q, out = placed(v)
+        at = q.astype(np.float32)[None]
+        fall = np.maximum(-sum(cv2.remap(s, at[..., 0], at[..., 1], cv2.INTER_LINEAR)[0] * out[:, k] for k, s in enumerate(slope)), 0.0)
+        parts = [fall[of == k].mean() for k in range(3)]
+        return float(np.mean(parts) + min(parts))
+
+    v = max((np.array([a, b, 0.0, 1.0]) for a in range(-FAR_PX, FAR_PX + 1, 2) for b in range(-9, 10, 2)), key=clear)
+    for step in (1.0, 0.5):
+        for _ in range(10):
+            better = max([v, *(v + np.array([a, b, c, 0.0]) * step for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1))], key=clear)
+            if np.allclose(better, v):
                 break
-            best = new
-    turn = np.radians(best[2])
-    there = middle + best[:2] + np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]]) @ (at - middle)
-    return {**found, "px": np.round(there, 2).tolist(), "match": round(fine(best), 2)}
+            v = better
+    for reach in (5, 4, 3, 3, 3, 3):                                          # then exactly onto the edges
+        q, out = placed(v)
+        e, ok = _edges(green, q, out, reach)
+        arm = q - tip - v[0] * along - v[1] * across
+        rows = np.stack([out @ along, out @ across, np.radians(out[:, 1] * arm[:, 0] - out[:, 0] * arm[:, 1]), np.ones(len(q))], 1)
+        weight, hold = ok / many[of] / (1 + (e / 1.2)**2), np.array([1e-5, 1e-5, 0.02, 0.05])
+        v = v + np.clip(np.linalg.solve((rows * weight[:, None]).T @ rows + np.diag(hold), rows.T @ (weight * e) - hold * (v - [0.0, 0.0, 0.0, HALO_PX])), -2, 2)
+        v[2] = np.clip(v[2], -3, 3)
+    q, out = placed(v)
+    e, ok = _edges(green, q, out, 5)
+    inside, rim = np.zeros(image.shape[:2], np.uint8), cv2.convexHull(q.astype(np.float32))[:, 0]
+    cv2.fillConvexPoly(inside, np.round(rim.mean(0) + (rim - rim.mean(0)) * 0.62).astype(np.int32), 1)
+    even = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[..., 0][inside > 0].std() < EVEN
+    end, *sides = ((ok & (np.abs(e) < 2.0))[of == k].mean() for k in range(3))
+    return {**found, "px": np.round(tip + v[0] * along + v[1] * across, 2).tolist(), "match": round(float(min(end, max(sides))), 2) if even else 0.0}
 
 
 # ---- is a calibration still right? ----
@@ -560,7 +577,24 @@ def moved(image, joints_deg, grip_deg: float, table: Table) -> dict:
     p, n = p[keep], n[keep]
     if len(p) < 30:
         return {"moved": False, "px": 0.0, "mm": 0.0, "match": 0.0, "before": 0.0, "clear": False}
-    match, middle = _matcher(image, p, n), p.mean(0)
+    green = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)[..., 1].astype(np.float32)
+    middle = p.mean(0)
+
+    def match(blur):
+        """Share of the outline on an edge between arm and mat, as a function of (right px, down px, turned deg)."""
+        soft = cv2.GaussianBlur(green, (0, 0), blur)
+        gx, gy = (cv2.Sobel(soft, cv2.CV_32F, *d, ksize=3) / 8 for d in ((1, 0), (0, 1)))
+
+        def share(v):
+            a = np.radians(v[2])
+            m = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+            q, k = np.round((p - middle) @ m.T + middle + v[:2]).astype(int), n @ m.T
+            ok = (q >= 0).all(1) & (q[:, 0] < w) & (q[:, 1] < h)
+            fall = -(gx[q[ok, 1], q[ok, 0]] * k[ok, 0] + gy[q[ok, 1], q[ok, 0]] * k[ok, 1])
+            return float(np.clip(fall * blur / EDGE * 2.0, 0, 1).sum() / len(p))
+
+        return share
+
     coarse, fine = match(5.0), match(1.5)
     tries = [(x, y, t) for t in np.arange(-9, 9.1, 3.0) for x in range(-160, 161, 8) for y in range(-160, 161, 8)]
     best = max([(0.0, 0.0, 0.0), *tries], key=coarse)
