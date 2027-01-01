@@ -1273,6 +1273,22 @@ def test_recognises_what_fell_over_in_real_photos(rings_task, photo, spot, want)
     assert np.hypot(*(middle - want["tall"][0])) < 5
 
 
+def test_a_tall_ring_far_from_below_the_camera_is_not_taken_for_a_fallen_one(rings_task):
+    """Real arm, 2027-01-01: 41 cm out one looks into its hole from the side and sees the lit wall. On average that was 6 darker than the face, just at the limit, so every other photo said that it may be
+    lying on its side. A ring that does lie, in a real photo from 2026-12-26, has nothing dark in its middle at all."""
+    parts, rig, data = Parts.from_task(rings_task), sim_rig(), ROOT / "tests" / "data"
+    photo, table = cv2.imread(str(data / "far_ring" / "far.jpg")), Table.load(data / "far_ring" / "table.json")
+    for brighter in (0.7, 1.0, 1.2):
+        scene = Scene(np.clip(photo * brighter, 0, 255).astype(np.uint8), table.camera, rig)
+        view = look_at_parts(scene, parts)
+        assert not view.note and view.peg is not None and set(view.rings) == {"flat", "tall"}, view.note
+        assert hole_depth(scene, parts.rings["tall"], next(p for what, p, _ in view.seen if what == ("ring", "tall"))) > 10
+    camera = Table.load(data / "fallen" / "table_20261226.json").camera
+    scene = Scene(cv2.imread(str(data / "fallen" / "apart.jpg")), camera, rig)
+    middle = camera.to_table([[775.0, 398.0]], parts.rings["tall"].outer / 2)[0]
+    assert max(hole_depth(scene, parts.rings["tall"], middle + [a, b]) for a in (-4, 0, 4) for b in (-4, 0, 4)) < 3
+
+
 def test_a_ring_seen_through_its_hole_is_still_there(rings_bench):
     """Seen from straight above, the hole of a ring shows mat. Nothing in the hole does not mean there is no ring here: it used to be overlooked, and a tall ring being stood up was put down on it."""
     world, robot, hand = rings_bench(spots={"peg": (216.0, 97.0), "flat": (266.0, 4.0), "tall": (560.0, -80.0)})

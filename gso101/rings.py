@@ -234,7 +234,7 @@ def _fit(cam, blob, solid, solids, loose, visible, shade=None):
 
 MIN_MATCH = 0.82        # below this match score it is not accepted
 WEAK = 0.8              # a confident recognition scores above 0.95, a barely passable one 0.8-0.9
-HOLE = 6.0              # the hole must be at least this much darker than the ring face (0-100) to count as lying flat or standing. An empty 2 cm slot in real photos is 12-17 darker
+HOLE = 6.0              # the hole must be at least this much darker than the ring face around it (0-100) to count as lying flat or standing: standing 20 and more in real photos, on its side 1 at most
 LOST = 0.02             # subtracted from the total for each thing unaccounted for: between similar explanations, prefer the one where everything is accounted for
 TIE = 0.03                  # when two stackings cannot be told apart, the one in the wrong order scores this much less
 EDGE = 0.6              # a flat ring on its edge must match at least this much of the outline. Real photos exceed 0.95; in simulation the sides are too dark, only 0.6-0.7
@@ -243,15 +243,18 @@ APART_MM = 3.0          # if not everything is recognised that way, two things m
 
 
 def hole_depth(scene: Scene, ring: Ring, xy) -> float:
-    """How much darker the hole of a ring standing on the table is than its face (brightness 0-100). A ring lying on its side has no hole in the middle: about 0."""
-    light = cv2.cvtColor(scene.image, cv2.COLOR_BGR2LAB)[..., 0]
+    """How much darker the hole of a ring standing on the table is than the face around it (brightness 0-100). A ring lying on its side has no hole in the middle: 1 at most in real photos.
+
+    What counts is the darkest tenth of the hole. Far from below the camera one looks into a deep hole from the side and mostly sees its wall, in the light: 41 cm out on the real desk (2027-01-01) the
+    middle of the tall ring's hole was 5.5 to 6.7 darker than the face, so every other photo was taken for a ring on its side; its darkest tenth was 20 darker."""
+    light = cv2.GaussianBlur(cv2.cvtColor(scene.image, cv2.COLOR_BGR2LAB)[..., 0], (0, 0), 0.7)
 
     def inside(a, b):               # brightness between diameters a and b at the height of the ring face
         d, t = np.meshgrid(np.linspace(a, b, 8), np.linspace(0, 2 * np.pi, 40, endpoint=False))
         uv = scene.cam.project(np.c_[xy[0] + d.ravel() / 2 * np.cos(t.ravel()), xy[1] + d.ravel() / 2 * np.sin(t.ravel()), np.full(d.size, ring.height)]).astype(np.float32)
         return cv2.remap(light, uv[:, 0], uv[:, 1], cv2.INTER_LINEAR).ravel() / 2.55
 
-    return float(np.percentile(inside(ring.hole + 3, ring.outer - 3), 75) - np.median(inside(0, 0.7 * ring.hole)))
+    return float(np.median(inside(ring.hole + 4, min(ring.hole + 12, ring.outer - 3))) - np.percentile(inside(0, 0.8 * ring.hole), 10))
 
 
 def look_at_parts(scene: Scene, parts: Parts, expect: tuple[str, ...] | None = None) -> PartsView:
