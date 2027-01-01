@@ -51,7 +51,7 @@ def test_the_correction_goes_both_ways_and_is_kept(bench, tmp_path):
 
 
 def test_near_the_arm_the_short_hand_changes_nothing(bench):
-    """The upright hand is right, only the leaning one is short: what stands within its reach must be taken as before. Farther out the hand is sent that much farther, along its own direction."""
+    """Where the hand is upright photo and hand agree, only the leaning one comes out short: what stands within the upright one's reach must be taken as before. Farther out the hand is sent that much farther, along its own direction."""
     _, robot = bench
     cam, near, far = robot.cam, far_cal.spot(275.0, -30.0), far_cal.spot(400.0, 40.0)
     at = {k: cam.from_robot(p) for k, p in (("near", near), ("far", far))}

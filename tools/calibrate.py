@@ -2,7 +2,7 @@
 
   check   draw the arm's coordinate grid and the area the resting arm hides on the picture, for a person to check
   arm     the arm touches the desk and places the cube by itself to calibrate its zeros (about 4 min; it moves)
-  far     only with workspace.far_mm set, after arm: the same all over the farther reach, the hand leaning out (about 11 min; it moves). First it holds its hand out
+  far     only with workspace.far_mm set, after arm: the same all over the farther reach, the hand leaning out (about 13 min; it moves). First it holds its hand out
           and looks where it really is; with --hand only that (about 2 min, no cube)
 """
 from __future__ import annotations
@@ -199,7 +199,7 @@ def far(rig, task_name, anyway=False, hand=False):
         hands, touches, places = far_cal.collect_hands(robot, None if hand else at), [], []
         try:
             short = far_cal.use_hands(table, hands, rig["workspace"]["radius_mm"][1])
-            print(f"  the leaning hand is {short['short_mm'][0]:.0f} mm short at 30 cm and {short['short_mm'][1]:.0f} mm at 43 cm (single pictures differ from that by {short['left_mm'][0]} mm); from now on it reaches that much farther")
+            print(f"  measured against the photo the leaning hand is {short['short_mm'][0]:.0f} mm short at 30 cm and {short['short_mm'][1]:.0f} mm at 43 cm (single pictures differ from that by {short['left_mm'][0]} mm); from now on it reaches that much farther")
             if not hand:
                 print("step 2: the leaning hand touches the desk lightly, first near the arm, then far out.")
                 touches = far_cal.collect_touches(robot, at)

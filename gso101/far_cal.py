@@ -4,12 +4,14 @@ The near calibration (arm_cal.py) puts the cube down within 27 cm of the arm, an
 to 40 cm: the lens, the camera's tilt and the arm's own give bend the picture slowly, and a small error in a scale fitted
 near the arm is a centimetre out there (2026-12-30: 12 mm on the left of the authors' desk). So measure there as well:
 
-1. Hold the open hand out low over the desk and look for it in the photo: how much shorter the leaning hand is than it reads.
+1. Hold the open hand out low over the desk and look for it in the photo: how far photo and leaning hand are apart.
 2. Touch the desk a few times with the hand leaning out, near the arm and far from it: how much lower the stretched arm hangs than it reads.
 3. Put the cube down all over the reach, near and far, and look where the photo sees it.
 
 The first is needed because the third cannot show it: a hand that is 8 mm short takes the cube 8 mm short and puts it down 8 mm short, and the photo agrees. Taking hold of something by
 its edge is where it shows (2026-12-31, real arm: the fingers came down on the empty slot instead of the bar, then caught the box by its corner and pushed it away).
+Where it came from: the arm had calibrated the overhead camera with its own hand near the base, and there it moves 99 mm where its joints say 96. So the photo puts everything some 2 % too near.
+Near the base the hand is off alike and nothing shows; leaning far out its joints are right, and it stopped 6 to 9 mm short of what it was sent to, 2.1 % of the distance.
 
 How a placement is measured: closing pushes the cube against the fixed finger, so along the closing direction the joints
 say exactly where the cube is. Across it the cube stays in the hand where it was taken, and the photo from before says
@@ -356,7 +358,7 @@ def fit_places(places, limits_deg, zero_deg, surface: Surface, camera) -> dict:
 
 def apply(table, limits_deg, touches, places, hands=(), upright: float = 280.0) -> dict:
     """Put what was measured into the table and say how good it is. The correction of the photo is used only if it clearly helps: if the near calibration already carries on
-    well to far out, it stays as it is. What is then still missing between photo and hand is how short the hand is; that again counts a little in how the cube travelled, so twice."""
+    well to far out, it stays as it is. What is then still missing between photo and hand is made up for by reaching farther; that again counts a little in how the cube travelled, so twice."""
     (height, left), said = fit_height(touches), None
     table.camera.warp = table.camera.reach = None
     for _ in range(2 if hands else 1):

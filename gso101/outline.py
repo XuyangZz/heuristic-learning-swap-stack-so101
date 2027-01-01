@@ -506,8 +506,8 @@ def hand_off(shape: ArmShape, image, joints_deg, grip_deg: float, table: Table) 
     """The outline of the hand is drawn where the joints put it and moved until it lies on the edges in the picture. Returns where the fingertip is by the joints ("joints_mm", "high_mm" above the
     desk) and in the picture ("px"), and "match": share of the outline then on an edge. far_cal.short compares the two.
 
-    The joints do not show that links are a little shorter than the model's or that parts give. Near the arm, hand upright, the zeros of the joints make up for that; a hand leaning far out was
-    5 to 9 mm short of where they said (real arm, 31 December 2026). Only the camera can tell: a cube that is carried from place to place is taken and put down equally short."""
+    The two need not agree: a hand leaning far out was seen 6 to 9 mm nearer than its joints said (real arm, 31 December 2026; why, see far_cal). Only the camera can tell: a cube that is carried
+    from place to place is taken and put down equally short."""
     g, size = Guess.of(table), image.shape[1::-1]
     X, n, part = shape.outline(np.r_[np.asarray(joints_deg, float), grip_deg] + np.r_[g.zeros, 0.0], g.R, g.t, g.lens[0], step=1)
     hand = shape.data.body("gripper")
