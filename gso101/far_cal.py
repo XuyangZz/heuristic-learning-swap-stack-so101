@@ -4,8 +4,12 @@ The near calibration (arm_cal.py) puts the cube down within 27 cm of the arm, an
 to 40 cm: the lens, the camera's tilt and the arm's own give bend the picture slowly, and a small error in a scale fitted
 near the arm is a centimetre out there (2026-12-30: 12 mm on the left of the authors' desk). So measure there as well:
 
-1. Touch the desk a few times with the hand leaning out, near the arm and far from it: how much lower the stretched arm hangs than it reads.
-2. Put the cube down all over the reach, near and far, and look where the photo sees it.
+1. Hold the open hand out low over the desk and look for it in the photo: how much shorter the leaning hand is than it reads.
+2. Touch the desk a few times with the hand leaning out, near the arm and far from it: how much lower the stretched arm hangs than it reads.
+3. Put the cube down all over the reach, near and far, and look where the photo sees it.
+
+The first is needed because the third cannot show it: a hand that is 8 mm short takes the cube 8 mm short and puts it down 8 mm short, and the photo agrees. Taking hold of something by
+its edge is where it shows (2026-12-31, real arm: the fingers came down on the empty slot instead of the bar, then caught the box by its corner and pushed it away).
 
 How a placement is measured: closing pushes the cube against the fixed finger, so along the closing direction the joints
 say exactly where the cube is. Across it the cube stays in the hand where it was taken, and the photo from before says
@@ -23,10 +27,19 @@ import cv2
 import numpy as np
 
 from . import things
-from .kinematics import FIXED_FACE_X, PAN_AXIS_X, Kinematics, Unreachable
+from .kinematics import FIXED_FACE_X, PAN_AXIS_X, Kinematics, Unreachable, grasp_point
+from .outline import ArmShape, hand_off
 from .safety import SafetyError, Surface
+from .self_cal import _photo
 from .skills import Robot, SkillError
 from .table import HALF_MM, MIDDLE_MM, smooth
+
+# where the open hand is held for the camera: (mm from the pan axis, bearing deg, lean deg), with about the lean things are taken with there
+HANDS = [(300, 32, 40), (300, 0, 45), (300, -32, 40), (345, -45, 45), (345, -15, 50), (345, 15, 50), (345, 45, 45), (385, 30, 55), (385, 0, 55), (385, -30, 55), (410, -20, 60), (410, 20, 60)]
+HAND_MM, OPEN_MM, LYING_MM = 30.0, 30.0, 45.0        # mm: how high above the desk, how far open, and how tall something forgotten on the desk may be
+SEEN, FEWEST = 0.5, 6           # a picture counts if this share of the hand's outline lies on edges; that many pictures are needed
+TAKES_OVER = 5.0                # mm: beyond the upright hand's reach, over this distance, the correction comes in
+STRANGE = 20.0                  # mm: a hand farther than this from where the joints put it means something else is wrong
 
 # where to touch: (mm from the pan axis, bearing deg). The hand leans TOUCH_LEAN every time. Leaning, it is not the middle of the fingertip that touches first but
 # its lower edge, and how much lower that is depends on the fingers. So the first three are near the arm, where the height of the desk is known already
@@ -59,13 +72,14 @@ def spot(radius, bearing) -> np.ndarray:
     return np.array([PAN_AXIS_X + radius * np.cos(b), radius * np.sin(b)])
 
 
-def in_the_way(robot: Robot, name: str, spec: dict):
-    """The hand goes over the whole reach, so only the cube may stand there. Returns (the scene, where the cube is, everything else within reach as things.Thing)."""
-    scene, others = robot.look(), []
-    cube = scene.find(name, spec)
-    if cube is None:
-        raise SkillError("not_found", f"cannot see the {name}: " + ("; ".join(scene.notes) or "nothing like it on the desk"))
-    at = np.asarray(robot.cam.to_robot(cube.xy_mm), float)
+def in_the_way(robot: Robot, name: str | None, spec: dict | None):
+    """The hand goes over the whole reach, so only the cube may stand there (name None: nothing at all). Returns (the scene, where the cube is, everything else within reach as things.Thing)."""
+    scene, others, at = robot.look(), [], np.array([-999.0, 0.0])
+    if name is not None:
+        cube = scene.find(name, spec)
+        if cube is None:
+            raise SkillError("not_found", f"cannot see the {name}: " + ("; ".join(scene.notes) or "nothing like it on the desk"))
+        at = np.asarray(robot.cam.to_robot(cube.xy_mm), float)
     for thing in things.split(scene, LARGE):
         edge = thing.low - [PAN_AXIS_X, 0.0]                      # its outline, seen from the pan axis
         near = edge[np.hypot(*edge.T).argmin()]
@@ -112,18 +126,85 @@ def put_away(robot: Robot) -> None:
     robot.rest()
 
 
+# ---- where the hand really is out there ----
+def _clear_of(keep_away, radius, bearing):
+    """That bearing, or one beside it, so that the hand stays clear of what stands at keep_away."""
+    return next((b for b in (bearing, bearing + 18, bearing - 18, bearing + 30, bearing - 30)
+                 if keep_away is None or min(np.hypot(*(spot(r, b) - keep_away)) for r in (radius, radius - 50)) > 75.0), bearing)
+
+
+def collect_hands(robot: Robot, keep_away=None, say=print, plan=HANDS) -> list[dict]:
+    """Hold the open hand low over the desk at these places and look for it in the overhead picture. keep_away: where the cube stands. Returns one record per picture, see outline.hand_off."""
+    out, local = [], grasp_point(OPEN_MM)
+    shape = ArmShape(robot.cam.size)
+    try:
+        robot.arm.grip(robot.gripper.pct(OPEN_MM))
+        for radius, bearing, lean in plan:
+            cool(robot, say)
+            at = spot(radius, _clear_of(keep_away, radius, bearing))
+            found = robot._posture(at, HAND_MM, local, [], float(lean), OPEN_MM)
+            if not found:
+                say(f"  skipping {radius} mm / {bearing:+d} deg: the hand does not get there")
+                continue
+            hover, down = found[:2]
+            try:
+                robot._go_above(hover, local, float(lean))
+                touched = robot._lower(down, LYING_MM)[0].status == "contact"
+                view = None if touched else _photo(robot)
+                robot._back_up([hover, *down])
+            except (Unreachable, SafetyError) as exc:
+                say(f"  skipping {radius} mm / {bearing:+d} deg: {exc}")
+                continue
+            if view is None:
+                say(f"  skipping {radius} mm / {bearing:+d} deg: " + ("it touched something" if touched else "the arm did not come to rest"))
+                continue
+            one = {**hand_off(shape, *view, robot.table), "lean": float(lean), "joints_deg": np.round(view[1], 3).tolist()}
+            out.append(one)
+            say(f"  hand at {radius} mm / {one['at_mm'][1]:+.0f} deg: really {abs(one['off_mm'][0]):.0f} mm {'farther' if one['off_mm'][0] > 0 else 'nearer'}"
+                + ("" if one["match"] > SEEN else " (not seen clearly, does not count)"))
+    finally:
+        shape.close()
+    robot.ready()
+    return out
+
+
+def fit_hands(hands: list[dict], upright: float = 280.0) -> tuple[list[list[float]], np.ndarray]:
+    """(table.TableCamera.reach, what is left of each picture that counts, mm). Beyond upright, where the leaning hand takes over, a straight line over the distance; before, nothing."""
+    seen = [h for h in hands if h["match"] > SEEN]
+    if len(seen) < FEWEST:
+        raise SkillError("unclear", f"the leaning hand was seen clearly in only {len(seen)} of {len(hands)} pictures, {FEWEST} are needed: is the green mat under all of the reach, and is it bright enough?")
+    r, off = np.array([h["at_mm"][0] for h in seen]), np.array([h["off_mm"] for h in seen], float)
+    a, weight = np.c_[np.ones(len(r)), (r - 350.0) / 50.0], np.ones(len(r))
+    for _ in range(20):                                         # a picture that disagrees with the rest hardly counts
+        s = np.sqrt(weight)[:, None]
+        x = np.linalg.lstsq(np.vstack([a * s, np.diag([1 / 20.0, 1 / 2.0])]), np.vstack([off * s, np.zeros((2, 2))]), rcond=None)[0]        # the line may slope a few mm per 50 mm, no more
+        left = np.hypot(*(off - a @ x).T)
+        weight = 1 / (1 + (left / 2.0)**2)
+    line = lambda r: -np.array([1.0, (r - 350.0) / 50.0]) @ x
+    ends = np.array([upright + max(TAKES_OVER, -2.0 * line(upright)[0]), 430.0])            # should the hand be too far out instead, more slowly, or two places in the photo would become one
+    short = np.array([line(r) for r in ends])
+    if np.abs(short).max() > STRANGE:
+        raise SkillError("odd", f"the hand would be up to {np.abs(short).max():.0f} mm from where the joints put it. Something else is wrong: did the camera or the base get bumped? Calibrate near the arm first, then this again")
+    return [[float(upright), 0.0, 0.0], *([float(e), *np.round(v, 2).tolist()] for e, v in zip(ends, short))], left
+
+
+def use_hands(table, hands: list[dict], upright: float = 280.0) -> dict:
+    """Put what the camera saw of the hand into the table. Returns what to say about it."""
+    reach, left = fit_hands(hands, upright)
+    table.camera.reach = np.array(reach)
+    return {"pictures": len(left), "short_mm": [round(float(v), 1) for v in table.camera.reach[1:, 1]], "left_mm": [round(float(left.mean()), 1), round(float(left.max()), 1)]}
+
+
 # ---- how high the desk is out there ----
 def collect_touches(robot: Robot, keep_away=None, say=print, plan=TOUCHES) -> list[dict]:
     """keep_away: where the cube stands (arm coordinates); a point too close to it moves aside."""
     out = []
     for radius, bearing in plan:
         cool(robot, say)
-        clear = [b for b in (bearing, bearing + 18, bearing - 18, bearing + 30, bearing - 30)
-                 if keep_away is None or min(np.hypot(*(spot(r, b) - keep_away)) for r in (radius, radius - 50)) > 75.0]
-        q = None
+        bearing, q = _clear_of(keep_away, radius, bearing), None
         for again in (True, False):
             try:
-                q = robot.touch(spot(radius, clear[0] if clear else bearing), TOUCH_LEAN, -15.0, far=True)
+                q = robot.touch(spot(radius, bearing), TOUCH_LEAN, -15.0, far=True)
                 break
             except (Unreachable, SafetyError, SkillError) as exc:
                 if not again or getattr(exc, "code", "") != "no_contact":           # friction differs every time: a contact that was not noticed gets a second try
@@ -134,7 +215,7 @@ def collect_touches(robot: Robot, keep_away=None, say=print, plan=TOUCHES) -> li
         tip = robot.kin.tip(q)
         high = float(tip[2] - robot.env.surface.z(tip[0], tip[1]))
         out.append({"joints_deg": np.round(q, 3).tolist(), "xy": np.round(tip[:2], 2).tolist(), "high_mm": round(high, 2)})
-        say(f"  touch {radius} mm / {clear[0] if clear else bearing:+d} deg: felt the desk, the fingertip reading {high:+.1f} mm")
+        say(f"  touch {radius} mm / {bearing:+d} deg: felt the desk, the fingertip reading {high:+.1f} mm")
     robot.ready()
     return out
 
@@ -214,7 +295,7 @@ def _equations(places, kin: Kinematics, surface: Surface, camera):
 
     The cube was seen at a before it was taken and at b afterwards, both by the near calibration alone; the correction moves both. The joints say how the
     cube travelled from a to where it was let go, and letting go moves it a little more, always the same way: see SLIPS."""
-    near = lambda p: camera.correction[:, :2] @ np.asarray(p, float) + camera.correction[:, 2]
+    near = lambda p: camera.to_robot(p, warped=False)
     rows, wanted = [], []
     for p in places:
         a, b = near(p["from_mm"]), near(p["seen_mm"])

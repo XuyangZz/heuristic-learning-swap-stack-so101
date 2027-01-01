@@ -194,7 +194,7 @@ def apply_all(table, limits_deg, touches, places):
     tips = [kin.point(q, (-8.9, 0.0, TIP_Z)) for q in touches]
     table.surface = list(Surface.fit(tips).coef)
     cam = table.camera
-    cam.correction, cam.warp = np.array(r["rigid"]), None
+    cam.correction, cam.warp, cam.reach = np.array(r["rigid"]), None, None
     table.far_surface = None
     table.report.pop("far", None)                                  # measured on top of the old calibration: run calibrate.py far again
     robot_xy = [np.array(xy) for xy in r["placed_xy"]]

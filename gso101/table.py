@@ -11,6 +11,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .kinematics import PAN_AXIS_X
+
 # A4 landscape (297 x 210 mm), bottom edge towards the robot base.
 PAGE_MM = (297.0, 210.0)
 SQUARES = (10, 7)
@@ -57,12 +59,13 @@ def smooth(xy) -> np.ndarray:
 
 
 class TableCamera:
-    def __init__(self, k, dist, r, t, size, correction=None, meta=None, warp=None):
+    def __init__(self, k, dist, r, t, size, correction=None, meta=None, warp=None, reach=None):
         self.K, self.dist = np.asarray(k, float), np.asarray(dist, float).ravel()
         self.R, self.t, self.size = np.asarray(r, float), np.asarray(t, float).ravel(), tuple(int(s) for s in size)
         self.correction = np.array([[1.0, 0, 0], [0, 1, 0]]) if correction is None else np.asarray(correction, float)
         self.meta = meta or {}
         self.warp = None if warp is None else np.asarray(warp, float)          # (6, 2) mm, see smooth(); None: not measured
+        self.reach = None if reach is None else np.asarray(reach, float)       # (n, 3): this far from the pan axis the leaning hand is short by so much and off to the right by so much (mm); None: not measured
 
     @property
     def centre(self):
@@ -84,19 +87,32 @@ class TableCamera:
         a = self.to_table(self.project([[x, y, 0]]) + [[1.0, 0.0]])
         return float(np.linalg.norm(a[0] - [x, y]))
 
-    def to_robot(self, xy):
-        """Turn a table position seen by the camera into the arm's own coordinates (after the put-down-and-look correction). One point, or (n, 2)."""
+    def to_robot(self, xy, warped=True, reaching=True):
+        """Turn a table position seen by the camera into the arm's own coordinates (after the put-down-and-look correction). One point, or (n, 2). warped and reaching: with the two far corrections."""
         xy = np.asarray(xy, float)
         p = (self.correction[:, :2] @ xy if xy.ndim == 1 else xy @ self.correction[:, :2].T) + self.correction[:, 2]
-        return p if self.warp is None else p + (smooth(p) @ self.warp).reshape(p.shape)
+        p = p if self.warp is None or not warped else p + (smooth(p) @ self.warp).reshape(p.shape)
+        if self.reach is None or not reaching:
+            return p
+        out = np.atleast_2d(p) - [PAN_AXIS_X, 0.0]                # the joints must read that much farther out, and farther left, for the hand to be there
+        r = np.hypot(*out.T)
+        far, left = (np.interp(r, self.reach[:, 0], self.reach[:, k]) for k in (1, 2))
+        u = out / np.maximum(r, 1.0)[:, None]
+        return p + (u * far[:, None] + np.stack([-u[:, 1], u[:, 0]], 1) * left[:, None]).reshape(p.shape)
 
     def turn_deg(self, xy) -> float:
         """How far a direction in the photo, at the table position xy, is turned in the arm's coordinates (counterclockwise)."""
-        a = self.correction[:, 0] if self.warp is None else self.to_robot(np.add(xy, (5.0, 0.0))) - self.to_robot(np.add(xy, (-5.0, 0.0)))
+        a = self.correction[:, 0] if self.warp is None else self.to_robot(np.add(xy, (5.0, 0.0)), reaching=False) - self.to_robot(np.add(xy, (-5.0, 0.0)), reaching=False)          # reach moves a thing as a whole
         return float(np.degrees(np.arctan2(a[1], a[0])))
 
     def from_robot(self, xy):
         p = q = np.asarray(xy, float)
+        if self.reach is not None:
+            out = p - [PAN_AXIS_X, 0.0]
+            r, ends = np.hypot(*out), self.reach[:, 0] + self.reach[:, 1]
+            far, left = (np.interp(r, ends, self.reach[:, k]) for k in (1, 2))
+            back = np.array([[r, left], [-left, r]]) / max(np.hypot(r, left), 1.0)
+            p = q = back @ out * (1.0 - far / max(r, 1.0)) + [PAN_AXIS_X, 0.0]
         if self.warp is not None:
             for _ in range(8):                          # the correction is small and smooth, so this settles at once
                 q = p - (smooth(q) @ self.warp)[0]
@@ -117,7 +133,7 @@ class TableCamera:
             m = fit(a[keep], b[keep])
             left_out.append(np.linalg.norm(m @ np.r_[a[i], 1.0] - b[i]))
         before = np.linalg.norm(a - b, axis=1)
-        self.correction, self.warp = fit(a, b), None          # a new near calibration: what was measured farther out no longer belongs to it
+        self.correction, self.warp, self.reach = fit(a, b), None, None          # a new near calibration: what was measured farther out no longer belongs to it
         stats = {"points": len(a), "before_mean_mm": round(float(before.mean()), 2), "before_max_mm": round(float(before.max()), 2),
                  "after_mean_mm": round(float(np.mean(left_out)), 2), "after_max_mm": round(float(np.max(left_out)), 2)}
         self.meta["correction"] = stats
@@ -126,7 +142,7 @@ class TableCamera:
     def to_dict(self):
         return {"K": self.K.tolist(), "dist": self.dist.tolist(), "R": self.R.tolist(), "t": self.t.tolist(),
                 "size": list(self.size), "correction": self.correction.tolist(), "meta": self.meta,
-                **({} if self.warp is None else {"warp": self.warp.tolist()})}
+                **{k: v.tolist() for k, v in (("warp", self.warp), ("reach", self.reach)) if v is not None}}
 
 
 class Table:
@@ -154,5 +170,5 @@ class Table:
     def load(cls, path):
         d = json.loads(Path(path).read_text(encoding="utf-8"))
         c = d["camera"]
-        cam = TableCamera(c["K"], c["dist"], c["R"], c["t"], c["size"], c["correction"], c["meta"], c.get("warp"))
+        cam = TableCamera(c["K"], c["dist"], c["R"], c["t"], c["size"], c["correction"], c["meta"], c.get("warp"), c.get("reach"))
         return cls(cam, d["zero_deg"], d["surface"], d["report"], d.get("wrist"), d.get("far_surface"))

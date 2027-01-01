@@ -17,8 +17,9 @@ import numpy as np
 
 from gso101.config import ARM, sim_rig  # import gso101 first; it sets MUJOCO_GL
 import mujoco                          # noqa: E402
+from scipy.optimize import least_squares          # noqa: E402
 
-from gso101.kinematics import load_model
+from gso101.kinematics import PAN_AXIS_X, Kinematics, grasp_point, load_model          # noqa: E402
 
 W, H = 1280, 720
 RENDER_W, RENDER_H, RENDER_F = 1600, 900, 760.0
@@ -96,6 +97,35 @@ def _rim(top, bottom, height, n=36):
     return "".join(out)
 
 
+# mm, upper arm, forearm, hand: calibrated near with the hand upright such an arm is right there to a millimetre, and 6 to 9 mm short with the hand leaning at 29 to 41 cm, as measured on the real arm on 2026-12-31
+AS_THE_REAL_ONE = (-3.0, -3.0, -6.0)
+
+
+def lengthen(model, links_mm) -> None:
+    """Make upper arm, forearm and hand of this arm model so many mm longer."""
+    d = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, d)
+    fingers = d.body("wrist").xmat.reshape(3, 3).T @ -d.body("gripper").xmat.reshape(3, 3)[:, 2]
+    for name, more in zip(("lower_arm", "wrist", "gripper"), links_mm):
+        at = model.body_pos[model.body(name).id]
+        at += (fingers if name == "gripper" else at / np.linalg.norm(at)) * more / 1000
+
+
+def calibrated_near(links_mm) -> tuple[list[float], float]:
+    """(joint zeros deg, height of the desk in the arm's coordinates mm) that a calibration near the arm with the hand upright finds if the links are so much longer than the model's."""
+    anywhere = np.array([[-180.0, 180.0]] * 5)
+    model, real, held = Kinematics(anywhere), Kinematics(anywhere), grasp_point(20.0)
+    lengthen(real.model, links_mm)
+    poses = [model.solve((PAN_AXIS_X + r, 0.0, z), held, turn, max_tilt_deg=8.0) for r in (150, 185, 220, 250) for z in (5, 50) for turn in (0.0, 90.0)]
+    there = [real.point(q, held) for q in poses]
+
+    def off(v):
+        model.zero = np.r_[0.0, v[:3], 0.0]
+        return np.r_[np.concatenate([(model.point(q, held) - p)[[0, 2]] - [0.0, v[3]] for q, p in zip(poses, there)]), v[:3] / 4.0]
+    *zero, desk = least_squares(off, np.zeros(4)).x
+    return [0.0, *map(float, zero), 0.0], float(desk)
+
+
 class SimWorld:
     """Implements the backend interface the executor needs: read / write / tick / now / frame."""
 
@@ -103,7 +133,7 @@ class SimWorld:
                  offset_deg=(0.0, 0.0, 0.0, 0.0, 0.0), touch_deg=-44.5, span_deg=130.0, control_hz=50, grip_friction=0.5,
                  cam=REAL_CAM, f=705.3, aspect=1.0101, centre=(679.2, 352.1), dist=(0.158, -0.156, 0.0, 0.0),
                  start_deg=(0.0, -101.0, 93.0, 55.0, 0.0), start_pct=20.0, realtime=False, bodies="", assets="",
-                 joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0, stiff=None, tires_after=0.0):
+                 joint_friction=None, friction_scale=1.0, static=(1.15, 1.6), seed=0, loose_base=0.0, grip_torque=0.0, base_give=0.0, stiff=None, tires_after=0.0, links_mm=(0.0, 0.0, 0.0)):
         """Joints are stiff like the real arm's by default; for friction_scale and static see StickyJoints.
 
         loose_base: how many newtons the hand pushing down at 235 mm straight ahead needs to lift the front of the base. 0 means bolted down. The real base just stands there, about 2-3 N;
@@ -117,6 +147,7 @@ class SimWorld:
         0 means it is tired from the start: then it cannot even push a cube along that one finger touches high up, which the real one does.
         stiff: joints as recorded on the real arm on 2026-12-31, for everything done with the arm stretched out; the number is the turning base's friction per overturning moment (0.29),
         see StickyJoints.as_recorded.
+        links_mm: how much longer than the model upper arm, forearm and hand are (negative: shorter). The joint readings do not show it. See AS_THE_REAL_ONE.
         With joint_friction (N·m) the old simplified joints are used instead: constant friction, half the real stiffness. Only for a few tests; smooth motion (glide) does not work with them.
         """
         self.table_z, self.touch, self.span = table_z, touch_deg, span_deg
@@ -150,6 +181,7 @@ class SimWorld:
         give = "".join(f'<joint name="give_{n}" type="hinge" axis="{axis}" pos="0 0 {z}" stiffness="{1 / np.radians(base_give):.2f}" damping="0.6" armature="0" frictionloss="0"/>'
                        for n, axis in (("pitch", "0 1 0"), ("roll", "1 0 0"))) if base_give else ""
         m = self.model = load_model(extra, rock + give)
+        lengthen(m, links_mm)
         if give:                                       # it sits in a clamp, not on the table: the front going down must not press on the table
             for g in range(m.ngeom):
                 if m.geom_bodyid[g] == m.body("base").id:

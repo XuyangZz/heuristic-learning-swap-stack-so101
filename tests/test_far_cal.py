@@ -6,15 +6,18 @@ import numpy as np
 import pytest
 
 import tools.calibrate as tool
-from gso101 import aim, far_cal
-from gso101.config import ROOT
+from gso101 import aim, far_cal, outline
+from gso101.config import ROOT, load_yaml
 from gso101.kinematics import FIXED_FACE_X, PAN_AXIS_X, TIP_Z, grasp_point
 from gso101.motion import MotionFault
 from gso101.safety import Surface
 from gso101.skills import LEANS, Robot, SkillError
 from gso101.table import Table, smooth
 from sim.rehearse import build
+from sim.swap import bench as swap_bench
+from sim.world import AS_THE_REAL_ONE, calibrated_near
 
+REACH = [[280.0, 0.0, 0.0], [285.0, 6.3, -1.5], [430.0, 9.0, 0.5]]
 WARP = [[1.0, -2.0], [3.0, 1.0], [-2.0, 8.0], [1.5, 0.5], [-3.0, 2.0], [2.0, -1.0]]
 
 
@@ -28,17 +31,126 @@ def test_the_correction_goes_both_ways_and_is_kept(bench, tmp_path):
     cam, table = robot.cam, robot.table
     plain = cam.to_robot([300.0, 200.0])
     cam.warp, table.far_surface = np.array(WARP), [4.0, -1.0]
-    for xy in ((200, 30), (300, 250), (420, -90), (60, -400), (700, 0)):                        # also beyond what was measured
-        assert np.allclose(cam.from_robot(cam.to_robot(xy)), xy, atol=0.05)
+    for reach in (None, np.array(REACH)):
+        cam.reach = reach
+        for xy in ((200, 30), (315, -60), (300, 250), (420, -90), (60, -400), (700, 0)):        # also beyond what was measured, and where the leaning hand takes over
+            assert np.allclose(cam.from_robot(cam.to_robot(xy)), xy, atol=0.05)
+    table.save(tmp_path / "table.json")
+    assert np.allclose(Table.load(tmp_path / "table.json").camera.reach, REACH)
+    cam.reach = None
     assert np.allclose(cam.to_robot([300.0, 200.0]) - plain, smooth(plain) @ cam.warp, atol=1e-9)
     assert np.allclose(smooth([900.0, 900.0]), smooth([440.0, 330.0]))                          # out there it stays what it is at the edge
     table.save(tmp_path / "table.json")
     again = Table.load(tmp_path / "table.json")
     assert np.allclose(again.camera.warp, WARP) and again.far_surface == [4.0, -1.0]
     old = json.loads((tmp_path / "table.json").read_text())
+    assert "reach" not in old["camera"]
     del old["camera"]["warp"], old["far_surface"]                                               # a calibration from before this existed
     (tmp_path / "old.json").write_text(json.dumps(old))
     assert Table.load(tmp_path / "old.json").camera.warp is None
+
+
+def test_near_the_arm_the_short_hand_changes_nothing(bench):
+    """The upright hand is right, only the leaning one is short: what stands within its reach must be taken as before. Farther out the hand is sent that much farther, along its own direction."""
+    _, robot = bench
+    cam, near, far = robot.cam, far_cal.spot(275.0, -30.0), far_cal.spot(400.0, 40.0)
+    at = {k: cam.from_robot(p) for k, p in (("near", near), ("far", far))}
+    cam.reach = np.array(REACH)
+    assert np.allclose(cam.to_robot(at["near"]), near)
+    b = np.radians(40.0)
+    more = cam.to_robot(at["far"]) - far
+    assert more @ [np.cos(b), np.sin(b)] == pytest.approx(np.interp(400, (285, 430), (6.3, 9.0)), abs=0.01) and more @ [-np.sin(b), np.cos(b)] == pytest.approx(np.interp(400, (285, 430), (-1.5, 0.5)), abs=0.01)
+    assert np.allclose(cam.to_robot(np.array([at["near"], at["far"]])), [cam.to_robot(at["near"]), cam.to_robot(at["far"])])
+    turn = cam.turn_deg(cam.from_robot(far_cal.spot(282.5, 45.0)))                              # a box lying there is moved as a whole, not turned
+    cam.reach = None
+    assert turn == pytest.approx(cam.turn_deg(cam.from_robot(far_cal.spot(282.5, 45.0))), abs=0.01)
+
+
+def test_the_real_hand_is_seen_to_be_short():
+    """Eight pictures of 2026-12-31. By the joints the fingertip was 6 to 11 mm farther out than it is in the picture. Drawn back onto them, enlarged eight times, the outline found here lies on the
+    edges of the real fingers to about a pixel. The first three were taken by the arm's own calibration itself, 29 cm out: even there it was short."""
+    folder, size = ROOT / "tests/data/far_hands", (1280, 720)
+    table, rows, strip = Table.load(folder / "table.json"), json.loads((folder / "hands.json").read_text()), cv2.imread(str(folder / "hands.jpg"))
+    shape, hands = outline.ArmShape(size), []
+    for i, row in enumerate(rows):
+        (x, y), cut = row["corner"], strip[:, 260 * i:260 * (i + 1)]
+        image = np.full((size[1], size[0], 3), np.median(cut[:40, :40], axis=(0, 1)), np.uint8)
+        image[y:y + 230, x:x + 260] = cut
+        hands.append(outline.hand_off(shape, image, row["joints_deg"], row["grip_deg"], table))
+    shape.close()
+    out = np.array([h["off_mm"][0] for h in hands])
+    assert min(h["match"] for h in hands) > far_cal.SEEN and np.abs(out - [-7.2, -5.8, -6.0, -6.7, -8.1, -8.0, -10.9, -8.8]).max() < 1.0, hands
+    reach, left = far_cal.fit_hands(hands)
+    assert 5.0 < reach[1][1] < 8.0 and 8.0 < reach[2][1] < 11.5 and left.mean() < 1.5, (reach, left)
+
+
+def test_one_bad_picture_hardly_counts_and_too_few_are_refused():
+    hands = [{"at_mm": (r, b), "off_mm": (-6.0 - (r - 300) / 40, 1.0), "match": 0.8} for r in (300, 340, 380, 410) for b in (-30, 30)]
+    (_, near, far), _ = far_cal.fit_hands([*hands, {"at_mm": (390, 0), "off_mm": (14.0, -9.0), "match": 0.55}, {"at_mm": (350, 0), "off_mm": (16.0, 16.0), "match": 0.3}])
+    assert abs(near[1] - 5.6) < 0.6 and abs(far[1] - 9.25) < 1.0 and abs(near[2] + 1.0) < 0.5
+    beyond, _ = far_cal.fit_hands([{**h, "off_mm": (6.0, 0.0)} for h in hands])                 # should a hand be farther out than it reads: still no two places that become one
+    assert np.diff(np.array(beyond)[:, 0] + np.array(beyond)[:, 1]).min() > 1.0
+    with pytest.raises(SkillError, match="only 5 of 9"):
+        far_cal.fit_hands([*hands[:5], *({**h, "match": 0.3} for h in hands[:4])])
+    with pytest.raises(SkillError, match="bumped"):
+        far_cal.fit_hands([{**h, "off_mm": (-30.0, 0.0)} for h in hands])
+
+
+def test_an_arm_shorter_than_its_model_reaches_what_the_photo_shows(monkeypatch):
+    """Trial 4 of 2026-12-31: links a few mm shorter than the model's. Calibrated near the arm with the hand upright it is right there, and 6 to 10 mm short with the hand leaning far out;
+    the fingers closed on the empty slot beside the bar. It looks where its hand is; then the real fingertip comes to where the photo shows a thing."""
+    world, robot = swap_bench(load_yaml("config/tasks/slot_swap.yaml"), far_mm=420.0, box=(620.0, 0.0, 0.0), links_mm=AS_THE_REAL_ONE)
+    zero, desk = calibrated_near(AS_THE_REAL_ONE)
+    table = robot.table
+    table.zero, table.surface[0] = [a + b for a, b in zip(table.zero, zero)], table.surface[0] + desk
+    again = lambda: Robot(robot.arm, robot.rig, robot.kin.limits, table)
+    lens = cv2.Rodrigues(world.R)[0], world.t, world.K, world.dist
+
+    def off(robot, r, b, lean):
+        """A thing lies there; the hand is sent to where the photo shows it. How far from it does the fingertip really come (mm)?"""
+        there, high = far_cal.spot(r, b), 30.0
+        px = cv2.projectPoints(np.array([[*there, world.table_z + high]]), *lens)[0].reshape(-1, 2)
+        goal = robot.cam.to_robot(robot.cam.to_table(px, high)[0])
+        hover, down = robot._posture(goal, high, grasp_point(0.0), [b + 90.0], lean, 30.0)[:2]
+        robot._go_above(hover, grasp_point(0.0), lean)
+        robot._lower(down, 45.0)
+        robot.arm.idle(0.5)
+        q, hand = np.array(robot.arm.state()["measured"][:5]), world.data.body("gripper")
+        really = hand.xpos * 1000 + hand.xmat.reshape(3, 3) @ grasp_point(0.0)
+        missed = goal - robot.kin.point(q, grasp_point(0.0))[:2]                        # stiff joints stop a little short; that is not what this is about
+        robot._back_up([hover, *down])
+        return float(np.hypot(*(really[:2] + missed - there)))
+    places = ((310, -25, 45.0), (350, 30, 45.0), (385, -10, 60.0), (400, 30, 60.0))
+    robot = again()
+    robot.start()
+    before = [off(robot, *p) for p in places]
+    robot.ready()
+    said = far_cal.use_hands(table, far_cal.collect_hands(robot, say=lambda *_: None))
+    after = [off(again(), *p) for p in places]
+    assert min(before) > 4.5 and max(after) < 3.0 and np.mean(after) < 2.0, (np.round(before, 1), np.round(after, 1), said)
+    assert said["pictures"] >= 10 and said["left_mm"][0] < 1.5
+    world.close()
+
+
+def test_the_hand_alone_can_be_looked_at_again(monkeypatch, tmp_path, capsys):
+    """tools/calibrate.py far --hand: two minutes, without the cube, on top of an earlier complete one. What was measured of the desk's height stays."""
+    world, robot = swap_bench(load_yaml("config/tasks/slot_swap.yaml"), far_mm=420.0, box=(620.0, 0.0, 0.0), links_mm=AS_THE_REAL_ONE)
+    zero, desk = calibrated_near(AS_THE_REAL_ONE)
+    table, path = robot.table, tmp_path / "table.json"
+    table.zero, table.surface[0], table.report["correction"] = [a + b for a, b in zip(table.zero, zero)], table.surface[0] + desk, {}
+    table.save(path)
+    monkeypatch.setattr(tool, "ROOT", tmp_path)
+    monkeypatch.setattr(tool, "moving_arm", lambda rig: (robot.arm, {"real": True}, robot.kin.limits, path))
+    with pytest.raises(SystemExit, match="measure everything"):
+        tool.far(robot.rig, "cube_plate", hand=True)
+    table.far_surface, table.report["far"] = [3.0, -0.5], {"before_mm": [2.2, 4.2], "after_mm": [1.8, 4.2], "corrected": False}
+    table.save(path)
+    tool.far(robot.rig, "cube_plate", hand=True)
+    said, new = capsys.readouterr().out, Table.load(path)
+    assert "passed" in said and "mm short at 30 cm" in said and "touches the desk" not in said
+    assert 4.0 < new.camera.reach[1][1] < 9.0 and new.far_surface == [3.0, -0.5] and new.report["far"]["before_mm"] == [2.2, 4.2] and new.report["far"]["hand"]["pictures"] >= 10
+    assert np.abs(np.array(robot.arm.state()["measured"][:5]) - robot.rig["arm"]["rest_deg"]).max() < 5 and len(list((tmp_path / "runs").glob("*_far_hand.json"))) == 1
+    world.close()
 
 
 def test_points_and_directions_are_converted_alike(bench):
@@ -197,6 +309,8 @@ def test_after_a_fault_the_arm_comes_back_too(bench, monkeypatch, tmp_path):
     robot.table.save(path)
     monkeypatch.setattr(tool, "ROOT", tmp_path)
     monkeypatch.setattr(tool, "moving_arm", lambda rig: (robot.arm, {"real": True}, robot.kin.limits, path))
+    monkeypatch.setattr(far_cal, "collect_hands", lambda *a, **k: [])
+    monkeypatch.setattr(far_cal, "use_hands", lambda *a: {"short_mm": [0.0, 0.0], "left_mm": [0.0, 0.0]})
     monkeypatch.setattr(far_cal, "collect_touches", lambda *a, **k: [])
     monkeypatch.setattr(far_cal, "fit_height", lambda touches: None)
     mine = []
@@ -273,6 +387,8 @@ def test_it_never_stops_stretched_out_with_the_cube_in_the_hand(bench, task, mon
     before = path.read_text()
     monkeypatch.setattr(tool, "ROOT", tmp_path)
     monkeypatch.setattr(tool, "moving_arm", lambda rig: (robot.arm, {"real": True}, robot.kin.limits, path))
+    monkeypatch.setattr(far_cal, "collect_hands", lambda *a, **k: [])
+    monkeypatch.setattr(far_cal, "use_hands", lambda *a: {"short_mm": [0.0, 0.0], "left_mm": [0.0, 0.0]})
     monkeypatch.setattr(far_cal, "collect_touches", lambda *a, **k: [])
     monkeypatch.setattr(far_cal, "fit_height", lambda touches: None)
 
@@ -298,10 +414,10 @@ def test_a_cube_that_rolled_away_is_found_again(bench, task, monkeypatch):
 
 def test_a_new_near_calibration_forgets_the_far_one(bench):
     _, robot = bench
-    robot.cam.warp = np.array(WARP)
+    robot.cam.warp, robot.cam.reach = np.array(WARP), np.array(REACH)
     seen = np.array([[200, 50], [250, -80], [180, 90], [270, 10], [220, -30], [240, 60]], float)
     robot.cam.fit_correction(seen, seen + 1.0)
-    assert robot.cam.warp is None
+    assert robot.cam.warp is None and robot.cam.reach is None
 
 
 def test_the_desk_must_be_clear(bench, task, monkeypatch, tmp_path, capsys):
