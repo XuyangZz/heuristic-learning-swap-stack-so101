@@ -63,8 +63,8 @@ out. With the far motion rewritten it went through to the end the same evening: 
 average, 4.2 at most, so there was nothing to correct.
 
 **The wrist camera** (`tools/calibrate_wrist.py`). In the rehearsal it was refused twice: the pictures disagreed by 4.4 and 6.1 pixels, and 4 was the
-limit. The old way believed the joints and put their error into the lens. But two things no joint shows: our arm leans sideways by about 2°, and near
-the base it moves 99 mm where its joints say 96. The new way takes the lens from the pictures alone and finds both on the way. From the same pictures it
+limit. The old way believed the joints and put their error into the lens. But two things no joint shows: our arm leans sideways by about 2°, and where
+the sheet lay, 16 to 23 cm out, it moves about 99 mm when its joints say 96. The new way takes the lens from the pictures alone and finds both on the way. From the same pictures it
 puts the sheet within 0.4 mm of where the overhead camera sees it; the old way was 11 and 12 mm off. Not run on the arm again yet.
 
 ## Simulation
