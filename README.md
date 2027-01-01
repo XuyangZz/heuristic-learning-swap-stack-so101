@@ -285,14 +285,14 @@ only turns one way and cannot take the box at every angle. Then put `wrist_check
 fingers on our arm:
 
 ```bash
-uv run python tools/check_wrist.py --save                            # about 1.5 minutes, high above the parts
-uv run python run.py --task ring_stack --practice aim                # about 3 minutes, sets a ring down in several places
+uv run python tools/check_wrist.py --save                  # about 1.5 minutes, high above the parts
+uv run python run.py --task ring_stack --practice aim      # about 3 minutes, puts a ring down here and there
 ```
 
 Then practise and stack:
 
 ```bash
-uv run python run.py --task ring_stack --practice touch              # does the hand back off when it touches the desk?
+uv run python run.py --task ring_stack --practice touch    # the hand must back off when it touches the desk
 uv run python run.py --task ring_stack --practice pick --times 3
 uv run python run.py --task ring_stack --practice hover --times 3
 uv run python run.py --task ring_stack

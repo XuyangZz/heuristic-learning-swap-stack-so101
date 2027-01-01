@@ -238,14 +238,14 @@ uv run python run.py --task slot_swap --times 3
 **任务三：两个环套上柱子。** 柱子和两个环放在 [docs/ring_area.jpg](docs/ring_area.jpg) 的绿色区域，彼此隔开 5 cm 以上。先让程序量出腕部相机和照片差多少；在我们的机械臂上，不做这一步环会被挤飞：
 
 ```bash
-uv run python tools/check_wrist.py --save                            # 约 1.5 分钟，在零件上方较高处动
-uv run python run.py --task ring_stack --practice aim                # 约 3 分钟，把环放到几个地方
+uv run python tools/check_wrist.py --save                  # 约 1.5 分钟，在零件上方较高处动
+uv run python run.py --task ring_stack --practice aim      # 约 3 分钟，把环放到几个地方
 ```
 
 然后练习，再套：
 
 ```bash
-uv run python run.py --task ring_stack --practice touch              # 碰到桌面时，手会不会退回来
+uv run python run.py --task ring_stack --practice touch    # 碰到桌面时，手应当退回来
 uv run python run.py --task ring_stack --practice pick --times 3
 uv run python run.py --task ring_stack --practice hover --times 3
 uv run python run.py --task ring_stack
