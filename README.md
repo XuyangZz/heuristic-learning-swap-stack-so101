@@ -446,6 +446,8 @@ Sonnet 5.6), Google Antigravity part of task 3. A person sets the goals, places 
 - **Tasks 1 and 3 have no scored trials yet**, and the ten of task 2 were all near the arm.
 - **Far out each task has worked on the real arm only once or twice**, and the program was changed in between: task 1 at 38 cm, task 2 at 33 and 39 cm, task 3 with all three things at 38
   to 41 cm. Task 2 failed three times at 40 to 41 cm and has not worked beyond 39 cm yet. That is no success rate; the scored trials will give one.
+- **The arm still moves more than it has to.** Before it fetches something from far out it first swings to the left to take a photo, and between two drags it turns away and back. That is
+  being taken out.
 - **Only one arm so far, ours.** Drivers, calibration and tasks have not been tried on another SO-101, with other cameras or other light.
 - **A ring that was just set down can be missed** when it is gripped again: it slides a few millimetres as the fingers open.
 - **After a calibration with the sheet** a correct stack of rings is often read as "wrong order". The arm's own calibration does not have this problem nearly
