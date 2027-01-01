@@ -151,7 +151,7 @@ class Tow:
         for lean in LEANS:
             height = min(max(handle.low + 1.0 + PAD_MM * np.sin(np.radians(lean)), 4.0), handle.top - 3.0)             # the lower edge of the slanting finger pads just clears what is below
             start = r + handle.shift + (min(handle.top, handle.hold) - height) / 2 * np.tan(np.radians(lean)), b                       # the slanting pads cross the middle of what sticks out, not its top edge
-            spot = at(*start)
+            spot = at(*start) + robot.cam.still_short(handle.xy, lean)
             try:
                 hover, down = self.descent(spot, height, lean, local, b, handle.width + 2 * handle.room)
                 low = self.solve(spot, height + handle.up, lean, held, down[-1])

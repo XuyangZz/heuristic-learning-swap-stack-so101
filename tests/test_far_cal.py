@@ -17,7 +17,7 @@ from gso101.table import Table, smooth
 from sim.rehearse import build
 from sim.self_cal import with_holder
 from sim.swap import bench as swap_bench
-from sim.world import AS_THE_REAL_ONE, calibrated_near
+from sim.world import AS_THE_REAL_ONE, calibrated_near, fingers
 
 REACH = [[280.0, 5.0, 0.0], [5.6, -2.8, 0.7], [-1.3, 0.4, 0.0]]            # as on the real arm: much on the right, little on the left
 WARP = [[1.0, -2.0], [3.0, 1.0], [-2.0, 8.0], [1.5, 0.5], [-3.0, 2.0], [2.0, -1.0]]
@@ -260,7 +260,7 @@ def test_the_hand_does_not_hang_low_on_its_way_out(bench, task, monkeypatch):
     _far(monkeypatch, robot)
     world.set_plate(560.0, -250.0)
     low, tick, m, d = [999.0], world.tick, world.model, world.data
-    pads = [m.geom(n).id for n in ("pad_fixed", "pad_moving")]
+    pads = fingers(m)
 
     def watched(*a, **k):
         out = tick(*a, **k)

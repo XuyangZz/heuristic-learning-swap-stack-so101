@@ -99,12 +99,22 @@ class TableCamera:
         far, left = self._more(r, np.arctan2(y, x))
         return p + (np.stack([x * far - y * left, y * far + x * left], 1) / r[:, None]).reshape(p.shape)
 
-    def _more(self, r, bearing):
+    def _more(self, r, bearing, come=None):
         """(farther out, farther left) in mm, at distance r from the pan axis (mm) and this bearing (rad). reach: [from where on, over how many mm it comes in, unused], then for each of the
         two [straight ahead at 350 mm, more per 45 degrees to the left, more per 50 mm farther out]. Beyond what was measured it stays as at the edge."""
         (start, over, _), *more = self.reach
         terms = np.stack([np.ones_like(r), np.clip(np.degrees(bearing), -60.0, 60.0) / 45.0, (np.clip(r, start, 430.0) - 350.0) / 50.0])
-        return np.clip((r - start) / over, 0.0, 1.0) * (np.array(more) @ terms)
+        return (np.clip((r - start) / over, 0.0, 1.0) if come is None else come) * (np.array(more) @ terms)
+
+    def still_short(self, xy, lean: float) -> np.ndarray:
+        """What a hand leaning lean degrees lacks at xy (arm coordinates) on top of to_robot, mm. There the correction begins where the upright hand's reach ends, but a hand that leans nearer than that
+        is short as well: by half at 15 degrees, by all of it from 30 on. The first of seven misses on the real arm (2027-01-01) was there, 277 mm out, leaning 15 degrees."""
+        if self.reach is None or not lean:
+            return np.zeros(2)
+        x, y = np.asarray(xy, float) - [PAN_AXIS_X, 0.0]
+        r, bearing = max(float(np.hypot(x, y)), 1.0), np.arctan2(y, x)
+        far, left = min(abs(lean) / 30.0, 1.0) * (self._more(r, bearing, 1.0) - self._more(r, bearing))
+        return np.array([x * far - y * left, y * far + x * left]) / r
 
     def turn_deg(self, xy) -> float:
         """How far a direction in the photo, at the table position xy, is turned in the arm's coordinates (counterclockwise)."""

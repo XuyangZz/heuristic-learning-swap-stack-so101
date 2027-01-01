@@ -30,6 +30,9 @@ ABOVE_DEG, READY_DEG = 0.6, 1.5             # this close after travelling counts
                                             # and photos need even less precision
 SHOULDER_MM, STRAIGHT_MM, HAND_MM = (30.4, 116.6), 251.0, 159.0        # shoulder axis in front of the pan axis and above the base; upper arm and forearm in line; wrist to fingertips
 PAD_MM = 7.0                                # half the width of a finger pad
+PAST_MM = 6.0                               # leaning, a finger touches only with its lowest 11 mm, and its very tip is round: what goes over the middle of a thing is the middle of that, so far up from the tip
+FARTHER_MM, MOVED_MM = 4.0, 4.0             # the leaning hand closed on nothing and the thing has since moved outwards by more than this: it was short, next time it reaches this much farther
+FARTHEST_MM = 12.0                          # but never more than this altogether
 OUT_SPEED = 0.7                             # speed of travelling with the hand leaning, 1 is the usual one
 ROUND_MM, BESIDE_DEG = 205.0, 45.0          # a swing from or to a place nearer than this and farther to the side than this goes round the base at this distance (mm, degrees)
 BRISK = np.array([22.0, 12.0, 12.0, 12.0, 12.0])     # deg/s: stretched out, a joint turns at least this fast or not at all. Slower, it sticks and jumps; the base worst, it carries the overturning moment
@@ -165,6 +168,7 @@ class Robot:
         self.holding: dict | None = None
         self.last_place: dict | None = None
         self.last_pick: dict | None = None
+        self.farther, self._missed = 0.0, None                 # learned from misses, see _learn
 
     # ---- paths ----
     def _ref(self):
@@ -323,11 +327,11 @@ class Robot:
         p, r = self.kin.pose(self.arm.state()["measured"][:5])
         return float((r.T @ np.array([xy[0] - p[0], xy[1] - p[1], 0.0]))[1])
 
-    def _in_hand(self, xy, height) -> np.ndarray:
+    def _in_hand(self, xy, height, most: float = 8.0) -> np.ndarray:
         """How far a point height mm above the table is off right now from between the fingertips: (across the finger faces, along the fingers). Leaning, being
         off away from the arm is part of both."""
         p, r = self.kin.pose(self.arm.state()["measured"][:5])
-        return np.clip((r.T @ (self._target(xy, height) - p))[1:] - [0.0, TIP_Z], -8.0, 8.0)
+        return np.clip((r.T @ (self._target(xy, height) - p))[1:] - [0.0, TIP_Z], -most, most)
 
     def _sweep(self, q_from, q_to, local, leans=(0.0, 0.0)):
         """Swing round the base at travel height instead of a straight line, so it does not pass near the base. leans are how far the hand leans at both ends; it changes evenly on the way."""
@@ -653,22 +657,41 @@ class Robot:
         """Pick up again what was just put down, from the same spot. Uses only the arm's own coordinates, so the camera's accuracy does not matter."""
         if not self.last_place:
             raise SkillError("empty", "nothing was put down just now")
-        return self._pick_at(name, spec, np.array(self.last_place["at_mm"]), [self.last_place["yaw_deg"]], None, prefer=self.last_place.get("lean", 0.0))
+        return self._pick_at(name, spec, np.array(self.last_place["at_mm"]), [self.last_place["yaw_deg"]], None, prefer=self.last_place.get("lean", 0.0), own=True)
 
-    def _pick_at(self, name, spec, xy, yaws, side_mm, onto=None, support_mm: float = 0.0, prefer: float = 0.0, drop: bool = False) -> dict:
+    def _learn(self, name, xy) -> None:
+        """If the leaning hand closed on nothing here before: where has the thing gone since? Outwards means that the fingers were on its near half and squeezed it away, so the hand was short and reaches
+        farther from now on; inwards means it was too far out. On the real arm (2027-01-01) the same grip was repeated seven times, each of them 3 to 8 mm short, and a ring went from 28 to 42 cm."""
+        was, self._missed = self._missed, None
+        if was is None or was[0] != name:
+            return
+        out = was[1] - [PAN_AXIS_X, 0.0]
+        moved = float((xy - was[1]) @ out / np.hypot(*out))
+        if MOVED_MM < abs(moved) < 100.0:
+            self.farther = float(np.clip(self.farther + np.copysign(FARTHER_MM, moved), -FARTHER_MM, FARTHEST_MM))
+
+    def _pick_at(self, name, spec, xy, yaws, side_mm, onto=None, support_mm: float = 0.0, prefer: float = 0.0, drop: bool = False, own: bool = False) -> dict:
+        """own: xy is where the hand itself put it, not where a photo shows it, so nothing is added for a hand that is short."""
         if self.holding:
             raise SkillError("holding", f"already holding {self.holding['name']}")
+        xy = np.asarray(xy, float)
+        self._learn(name, xy)
+        out = (xy - [PAN_AXIS_X, 0.0]) / max(float(np.hypot(xy[0] - PAN_AXIS_X, xy[1])), 1e-9)
+        # The leaning hand goes down on an arc round the shoulder, 13 to 21 mm from 8 cm up, and the way down is worked out backwards from where it has to end. That end is farther out than the
+        # middle of the thing: with the tips right over it the fingers hold a low thing by its near edge, and being 1 or 2 mm short they squeeze it away
+        past = lambda lean: PAST_MM * np.sin(np.radians(lean)) + (0.0 if own else self.farther) if lean else 0.0
+        short = lambda lean: 0.0 if own else self.cam.still_short(xy, lean)
         side = self.rig["gripper"]["side_clearance_mm"] if side_mm is None else side_mm
         width, tip = float(spec["grasp"]["width_mm"]), float(spec["grasp"]["tip_mm"])
         if not self.env.allows_target(*xy):
             raise SkillError("out_of_reach", f"{name} at ({xy[0]:.0f}, {xy[1]:.0f}) mm is outside the workspace, put it closer")
         open_local, held_local = grasp_point(width, side), grasp_point(width)
         leans, found, at_target, round_ = self._leans(), None, {}, spec["shape"]["type"] == "cylinder"
-        for lean in sorted(leans, key=lambda v: (abs(v - prefer), v)):
+        for lean, share in sorted(((v, k) for v in leans for k in ((1.0, 0.5, 0.0) if v else (1.0,))), key=lambda c: (-c[1], abs(c[0] - prefer), c[0])):       # at the very end of the reach less far out has to do
             # leaning, the finger pads slant across the thing and their lower edge is lower than their middle: take it a little higher, or they hold it by its near bottom
             # edge, where it swings when lifted, and scrape along the table
             low = max(tip, min(_height(spec["shape"]) / 2, 4.0 + PAD_MM * np.sin(np.radians(lean)))) if lean else tip
-            found = self._posture(xy, low, open_local, yaws, lean, width + 2 * side, round_, _height(spec["shape"]), around=True)
+            found = self._posture(xy + share * past(lean) * out + short(lean), low, open_local, yaws, lean, width + 2 * side, round_, _height(spec["shape"]), around=True)
             if found and onto is not None and len(leans) > 1:        # it must be able to go on from there
                 if not self.env.allows_target(*onto):
                     raise SkillError("out_of_reach", f"the drop point ({onto[0]:.0f}, {onto[1]:.0f}) mm is outside the workspace, move it")
@@ -707,6 +730,8 @@ class Robot:
         if gap < width - tol:
             self.arm.grip(opened)
             self._back_up([hover] + down)
+            if lean and not own:
+                self._missed = name, xy
             raise SkillError("missed", f"after closing the finger gap is only {gap:.0f} mm, {name} was missed")
         for _ in range(SQUARING):                               # every time the flat pads close on a turned cube they turn it a little squarer
             if not lean or round_ or gap <= width + tol:
@@ -718,7 +743,7 @@ class Robot:
             self.arm.grip(opened)
             self._back_up([hover] + down)
             raise SkillError("missed", f"the finger gap is {gap:.0f} mm for a {width:.0f} mm {name}: it is held askew, take it again")
-        off = self._in_hand(xy, tip) if lean else [float(np.clip(self._hand_y(xy), -8.0, 8.0)), 0.0]      # offset from where it stopped, made up for when placing
+        off = self._in_hand(xy, tip, 8.0 + abs(past(lean))) if lean else [float(np.clip(self._hand_y(xy), -8.0, 8.0)), 0.0]      # offset from where it stopped, made up for when placing
         self.last_pick = {"joints_deg": self.arm.state()["measured"][:5], "lean": lean}
         held_local = held_local + [0.0, *off]
         q = self._ref()[:5]

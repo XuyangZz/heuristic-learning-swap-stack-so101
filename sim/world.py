@@ -102,6 +102,23 @@ def _rim(top, bottom, height, n=36):
 AS_THE_REAL_ONE = (-3.0, -3.0, -6.0)
 
 
+def fingers(m) -> list[int]:
+    """The parts of both fingers that touch things."""
+    return [m.geom(n).id for w in ("fixed", "moving") for n in (f"pad_{w}", *(f"tip_{w}_{i}" for i in range(4)))]
+
+
+def round_fingertips(m) -> None:
+    """Real fingers are round at the end, 8 mm wide 4 mm up from the tip and 11 mm wide 10 mm up; the original model has square pads, 14 mm wide down to the tip. An upright hand does not notice. A hand
+    that leans far out touches a flat ring with the tips only: on the real arm (2027-01-01) it was 3 to 8 mm short, the tips were on the near half of the ring and squeezed it away, seven times in a row.
+    With square pads it held."""
+    for which in ("fixed", "moving"):
+        pad, tips, axis = m.geom(f"pad_{which}"), [m.geom(f"tip_{which}_{i}") for i in range(4)], np.zeros(9)
+        mujoco.mju_quat2Mat(axis, pad.quat)
+        axis = axis.reshape(3, 3)[:, 2]                 # towards the wrist
+        low, high = (tips[-1].pos - pad.pos) @ axis + tips[-1].size[2], pad.size[2]
+        pad.pos[:], pad.size[2] = pad.pos + axis * (low + high) / 2, (high - low) / 2
+
+
 def lengthen(model, links_mm) -> None:
     """Make upper arm, forearm and hand of this arm model so many mm longer."""
     d = mujoco.MjData(model)
@@ -200,8 +217,9 @@ class SimWorld:
         if stiff is not None:
             self.joints.as_recorded(stiff)
         m.body_mass[m.body("gripper").id] += 0.06      # wrist camera and mount
-        for pad in ("pad_fixed", "pad_moving"):        # 1.5 in the original model, too sticky: even a crooked cube stays held. Printed parts are really about 0.3-0.6
-            m.geom_friction[m.geom(pad).id] = [grip_friction, 0.02, 0.002]
+        round_fingertips(m)
+        for g in fingers(m):                           # 1.5 in the original model, too sticky: even a crooked cube stays held. Printed parts are really about 0.3-0.6
+            m.geom_friction[g] = [grip_friction, 0.02, 0.002]
         self._aim("top", (-self.R.T @ self.t) / 1000 + [0, 0, z], self.R)
         self._adr = [m.jnt_qposadr[m.joint(n).id] for n in (*ARM, "gripper")]
         self._act = [m.actuator(n).id for n in (*ARM, "gripper")]
