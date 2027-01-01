@@ -31,7 +31,7 @@ program or the way of drawing changed before their turn came.
 | Task 1 | near | done in 29 s, 3 mm from the plate's middle |
 | Task 1 | cube and plate 38 cm out | done in 33 s, 5 mm from the middle |
 | Task 2 | 24 cm out, a little too far for the upright hand | done in 44 s: it dragged the box nearer first, then swapped |
-| Task 2 | 41 cm out, lying crosswise | **failed.** In the photo it could not tell which slot the bar was in. The one it tried was right, but leaning that far out the hand ends about 9 mm short of where the joints say, and the fingers closed in the empty slot beside it. The next grips held only a corner or slipped off, and the box ended up 44 cm away, out of reach. It stopped and asked for a person, and did not claim success |
+| Task 2 | 41 cm out, lying crosswise | **failed.** In the photo it could not tell which slot the bar was in. The one it tried was right, but the hand stopped about 9 mm short of it, and the fingers closed in the empty slot beside it. The next grips held only a corner or slipped off, and the box ended up 44 cm away, out of reach. It stopped and asked for a person, and did not claim success |
 | Task 3 | near | done in 220 s. The flat ring took six tries. It was on the post at the first one already, but the wrist camera's calibration was about 7 mm off sideways, so the program believed it beside the post and took it off again. Each try pushed the post outwards, 3 cm in all. The tall ring went on at once |
 | Task 3 | far out | not run |
 
@@ -67,19 +67,26 @@ which slot was empty, and asked) and 24 of 24.
 
 **The far part of the desk** (`tools/calibrate.py far`). On the morning of 31 December it broke off at the 8th of 21 places: the hand shook and lashed
 out. With the far motion rewritten it went through to the end the same evening: 20 places measured, up to 41 cm out. Photo and hand agreed to 2.2 mm on
-average, 4.2 at most. That was misleading: beyond 29 cm the leaning hand ends 6 to 9 mm short of where the joints say, but a cube that is picked up short is
-put down short as well. The outline of the hand, laid over eight photos, showed it. The calibration now begins with twelve poses of the open hand under the
-overhead camera. Not run on the arm again yet.
+average, 4.2 at most.
+
+That was misleading. From 29 to 41 cm out the leaning hand stops 6 to 9 mm short of where the photo puts things, 2.1 % of the distance; but a cube that is picked up
+short is put down short as well. The outline of the hand, laid over eight photos, showed it. It is the photo that is off: the arm calibrates the overhead camera with its own
+upright hand near the base, and there it moves 99 mm when its joints say 96. Near the base photo and hand are off alike, and nothing shows.
 
 ![The fingertips from above, twice; red dots lie well beyond them, yellow dots on their edge](hand_short.jpg)
 
-*The fingertips from above, in the rehearsal. Red: where the joints put the hand. Yellow: where it really is. Left, 34 cm out: 7 mm short. Right, 38 cm out with the
-box beside it: 8 mm.*
+*The fingertips from above, in the rehearsal. Red: where the program thought the hand was. Yellow: where it was. Left, 34 cm out: 7 mm apart. Right, 38 cm out with
+the box beside it: 8 mm.*
+
+So the calibration got a first part in which the arm looks at its own leaning hand from above. **Its first run on the real arm, at 23:39 the same night, measured wrong.** In half of the
+twelve pictures the wrist camera's mount hid the fingers, and the program took the edge of the mount for them. It read anything from 9 mm short to 3 mm too far and still said `passed`. The
+simulated hand has no such mount, so no test had shown it. This is being changed; until then nothing beyond 28 cm is reliable.
 
 **The wrist camera** (`tools/calibrate_wrist.py`). In the rehearsal it was refused twice: the pictures disagreed by 4.4 and 6.1 pixels, and 4 was the
 limit. The old way believed the joints and put their error into the lens. But two things no joint shows: our arm leans sideways by about 2°, and where
 the sheet lay, 16 to 23 cm out, it moves about 99 mm when its joints say 96. The new way takes the lens from the pictures alone and finds both on the way. From the same pictures it
-puts the sheet within 0.4 mm of where the overhead camera sees it; the old way was 11 and 12 mm off. Not run on the arm again yet.
+puts the sheet within 0.4 mm of where the overhead camera sees it; the old way was 11 and 12 mm off. At 23:47 the same night it ran on the arm and passed the first
+time: 44 pictures, 0.7 pixels, 0.2 mm from where the overhead camera sees the sheet. The tasks have not been run with it yet.
 
 ## Simulation
 
@@ -91,7 +98,7 @@ little and, from `47f24f2` on, joints as sticky as recorded on our arm.
 |---|---|---|---|---|
 | **this version**, `68b4420` (later commits only change documents) | the thirty layouts in the README, plain | 10 of 10 | 10 of 10 | 10 of 10 |
 | | the same, harder | 10 of 10 | 10 of 10 | 10 of 10 |
-| | an arm that falls short far out as ours does, sixteen layouts anywhere in reach (`python -m sim.anywhere slot_swap --runs 16 --arm real`) | | 16 of 16 | 16 of 16 |
+| | an arm whose leaning hand comes out short as ours does, sixteen layouts anywhere in reach (`python -m sim.anywhere slot_swap --runs 16 --arm real`) | | 16 of 16 | 16 of 16 |
 | | the same, calibrated without looking where the hand is (`--arm real-unseen`) | | **15 of 16** | **13 of 16** |
 | | that arm, the box exactly as in the rehearsal at 41 cm, six times; calibrated without and with looking | | **0 of 6**, then 6 of 6 | |
 | `7747e3e` | the same thirty; plain, then harder | 10 and 10 of 10 | 10 and 10 of 10 | 10 and 10 of 10 |
@@ -121,7 +128,7 @@ the day after.
 | 4 | Rehearsal: the wrist camera calibration was refused, 4.4 pixels where 4 is the limit | the hand really takes the heights and leans asked for | `2870175` |
 | 5 | Rehearsal: the far calibration broke off again; of 8 touches it noticed 5 | the moment of contact comes from two straight lines laid along the whole descent | `e8737fc`, `d0d4b04` |
 | 6 | Rehearsal: the wrist camera calibration was refused again, 6.1 pixels | the lens from the pictures alone, the mounting from the joints afterwards | `7747e3e` |
-| 7 | Rehearsal: task 2 failed 41 cm out, because the leaning hand ends 6 to 9 mm short there; a box only a little too far was turned for nothing | the far calibration first looks where the hand really is, and the program reaches that much farther; such a box is towed straight | `34c972b`, `68b4420` |
+| 7 | Rehearsal: task 2 failed 41 cm out, because the leaning hand stops 6 to 9 mm short there; a box only a little too far was turned for nothing | the far calibration first looks at the leaning hand, and the program reaches that much farther (its first run on the arm measured wrong, see above); such a box is towed straight | `34c972b`, `68b4420` |
 
 ## What you can check, and what you cannot
 

@@ -316,8 +316,8 @@ run folder.
 ### Reaching farther (optional)
 
 With the hand upright the programs stop 25 to 28 cm from the arm. Leaning out, it gets to 41 cm: task 1 then picks up and puts down
-out there, tasks 2 and 3 first bring nearer what stands too far and then work as usual. On the real arm that is less tried than work near
-it, see [Known gaps](#known-gaps).
+out there, tasks 2 and 3 first bring nearer what stands too far and then work as usual. **In this version that is not reliable on the
+real arm yet, see [Known gaps](#known-gaps). If you stay near the arm, skip this part.**
 
 1. **Clamp the base to the desk.** Stretched out, the arm's own weight tips a base that merely stands there. Clamp and cables must stay within
    9 cm to either side of the base's middle, and below 5 cm where they stick out: the hand now works there too.
@@ -335,7 +335,7 @@ it, see [Known gaps](#known-gaps).
    minutes and **goes on by itself**: keep your hands away. It worked if the last line begins with `passed`.
 
    ```bash
-   uv run python tools/calibrate.py far   # about 11 minutes, starts at once
+   uv run python tools/calibrate.py far   # about 13 minutes, starts at once
    ```
 
    `--hand` repeats only the poses for the camera, 2 minutes and without the cube, on top of an earlier complete calibration.
@@ -426,7 +426,8 @@ weights.
 
 **What the simulator did not know** and was taught afterwards: how sticky the joints are, most of all with the arm stretched out; that the base
 lifts when the hand presses; that photo and hand disagree by a few millimetres; that the gripper loses most of its force after 1.7
-seconds. What it still does not know: that our whole arm leans a little to one side, which no joint shows.
+seconds. What it still does not know: that our whole arm leans a little to one side, which no joint shows, and
+that seen from above the wrist camera's mount can hide the fingers.
 
 The longer record, with the test limits that were loosened, is [ITERATIONS.zh-CN.md](ITERATIONS.zh-CN.md) (Chinese).
 
@@ -442,13 +443,10 @@ Sonnet 5.6), Google Antigravity part of task 3. A person sets the goals, places 
 ## Known gaps
 
 - **Tasks 1 and 3 have no scored trials yet**, and the ten of task 2 were all near the arm.
-- **Beyond 29 cm the leaning hand ends 6 to 9 mm short of where the joints say.** That is why task 2 failed far out in the rehearsal. The far
-  calibration had not noticed: a cube that is picked up short is put down short as well, so photo and hand agreed. Now it first looks with the overhead camera where
-  the hand really is. In simulation, with an arm that falls short like ours and the box placed as in the rehearsal, task 2 failed 6 times of 6 before and works 6 times of 6 now.
-  Not run on the arm again yet.
-- **The wrist camera calibration (step 7) had failed on the arm and was solved anew.** With the older one, about 7 mm off sideways, the program took a ring
-  that was on the post for one beside it, and lifted it off again. On the pictures of that day the new one agrees with the overhead camera
-  to 0.4 mm, the old way to 12 mm. Not run on the arm again yet.
+- **Beyond 28 cm this version is not reliable on the real arm: leave `far_mm` out for now.** Out there the hand stops 6 to 9 mm short of what it was sent to, about 2 % of the
+  distance; that is why task 2 failed far out in the rehearsal. `calibrate.py far` now lets the arm look at its own leaning hand to measure this. But the first time on the real arm the
+  wrist camera's mount hid the fingers in half of the pictures, the program took the edge of the mount for them, and it still said `passed`. That is being changed.
+- **The wrist camera calibration (step 7) was rewritten** after it had failed on the arm. It has run there once since and passed; the tasks have not been run with it yet.
 - **Only one arm so far, ours.** Drivers, calibration and tasks have not been tried on another SO-101, with other cameras or other light.
 - **A ring that was just set down can be missed** when it is gripped again: it slides a few millimetres as the fingers open.
 - **After a calibration with the sheet** a correct stack of rings is often read as "wrong order". The arm's own calibration does not have this problem nearly

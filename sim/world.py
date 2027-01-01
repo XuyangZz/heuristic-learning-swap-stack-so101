@@ -97,7 +97,8 @@ def _rim(top, bottom, height, n=36):
     return "".join(out)
 
 
-# mm, upper arm, forearm, hand: calibrated near with the hand upright such an arm is right there to a millimetre, and 6 to 9 mm short with the hand leaning at 29 to 41 cm, as measured on the real arm on 2026-12-31
+# mm, upper arm, forearm, hand: calibrated near with the hand upright such an arm is right there to a millimetre, and its leaning hand comes out 6 to 9 mm short of what the photo shows at 29 to 41 cm, as the
+# real arm did on 2026-12-31 (there mostly because its photo was 2 % off; for the program that is the same)
 AS_THE_REAL_ONE = (-3.0, -3.0, -6.0)
 
 

@@ -65,7 +65,7 @@ class TableCamera:
         self.correction = np.array([[1.0, 0, 0], [0, 1, 0]]) if correction is None else np.asarray(correction, float)
         self.meta = meta or {}
         self.warp = None if warp is None else np.asarray(warp, float)          # (6, 2) mm, see smooth(); None: not measured
-        self.reach = None if reach is None else np.asarray(reach, float)       # (n, 3): this far from the pan axis the leaning hand is short by so much and off to the right by so much (mm); None: not measured
+        self.reach = None if reach is None else np.asarray(reach, float)       # (n, 3): this far from the pan axis the leaning hand comes out so many mm short of where the photo puts things, and so many to the right; None: not measured
 
     @property
     def centre(self):
